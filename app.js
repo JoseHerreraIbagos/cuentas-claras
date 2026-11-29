@@ -396,6 +396,7 @@
       if (r.mes) tarjeta('<h2>Este mes · ' + esc(r.mes.nombre) + '</h2><div class="cifras">' + fila('Entró', r.mes.total[0], 'ok') +
         fila('Salió', r.mes.total[1], 'mal') + fila('Neto', r.mes.total[2]) + '</div>');
       tarjeta('<h2>Por definir</h2><div class="cifras">' + fila('Movimientos sin cuenta', r.porDefinir.cantidad) +
+        fila('Plata que entró sin cuenta', r.porDefinir.entradas, 'ok') + fila('Plata que salió sin cuenta', r.porDefinir.salidas, 'mal') +
         fila('Pendientes de revisar', String(r.pendientes)) + '</div>');
       tarjeta('<h2>Dólar</h2><div class="cifras">' + fila('Promedio del ' + r.dolar.fecha, '$' + r.dolar.promedio) +
         fila('Fuentes', r.dolar.fuentes) + '</div>');
