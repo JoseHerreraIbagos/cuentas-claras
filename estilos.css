@@ -47,8 +47,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul); bord
 .explica { color: var(--gris); font-size: 14px; margin: 4px 0 10px; }
 .pequeno { color: var(--gris); font-size: 13px; word-break: break-word; }
 .centro { text-align: center; }
-.pendiente .linea1 { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
-.pendiente .valor.Salida { color: var(--rojo-o); } .pendiente .valor.Entrada { color: var(--verde-o); }
+.linea1 { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+.valor.Salida { color: var(--rojo-o); } .valor.Entrada { color: var(--verde-o); }
 .pendiente .falta { display: inline-block; background: var(--naranja); color: var(--naranja-o); border-radius: 8px; padding: 1px 8px; font-size: 12px; font-weight: 700; margin: 4px 4px 0 0; }
 .pendiente a { color: var(--azul); font-size: 14px; }
 .pendiente .acciones { display: flex; gap: 8px; align-items: end; }
