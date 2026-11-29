@@ -2,7 +2,7 @@
  * - Guarda la app en el celular para que abra rápido (los datos siempre van y vienen del servidor).
  * - Recibe lo que se comparte desde WhatsApp (POST a ./compartir), lo deja en caché y abre "Nuevo" con el archivo.
  */
-const VERSION = 'cc-1.1.0';
+const VERSION = 'cc-1.2.0';
 const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'app.js', 'config.js', 'manifest.webmanifest',
                   'iconos/icono-192.png', 'iconos/icono-512.png'];
 

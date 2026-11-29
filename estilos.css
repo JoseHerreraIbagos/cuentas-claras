@@ -68,3 +68,19 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul); bord
 .notas-leido { background: #FFFBEA; border-left: 3px solid #E6C200; padding: 6px 8px; border-radius: 6px; font-size: 13px; color: #5C4A00; margin: 6px 0; }
 .reciente .acciones { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
 .reciente .acciones .secundario { margin-top: 0; }
+
+/* v1.2: editar todo, resumen */
+.pestanas button { font-size: 13.5px; padding: 12px 2px; }
+.edicion { display: flex; justify-content: space-between; align-items: center; background: #EEF0F7; border: 1px solid var(--azul);
+  color: var(--azul); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: 15px; }
+.soportes-existentes { background: #fff; border: 1px solid var(--borde); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: 14px; }
+.soportes-existentes a { display: block; color: var(--azul); word-break: break-all; margin: 2px 0; }
+.tocable { cursor: pointer; }
+.tocable .ver { color: var(--azul); font-size: 13px; margin-top: 4px; }
+.resumen h2 { margin-bottom: 8px; }
+.cifras { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 14px; }
+.cifras .et { color: var(--gris); }
+.cifras .num { text-align: right; font-weight: 600; }
+.grande { font-size: 22px; font-weight: 700; color: var(--azul); }
+.ok { color: var(--verde-o); } .mal { color: var(--rojo-o); }
+.banco-Bancolombia { border-left: 5px solid #E6C200; } .banco-Davivienda { border-left: 5px solid #C8102E; }

@@ -17,9 +17,10 @@
   </header>
 
   <nav class="pestanas" role="tablist">
-    <button role="tab" data-vista="nuevo" class="activa">Nuevo</button>
+    <button role="tab" data-vista="nuevo" class="activa">Registro</button>
     <button role="tab" data-vista="pendientes">Por definir <span id="cuenta-pendientes" class="globo" hidden></span></button>
     <button role="tab" data-vista="recientes">Recientes</button>
+    <button role="tab" data-vista="resumen">Resumen</button>
     <button role="tab" data-vista="ajustes">Ajustes</button>
   </nav>
 
@@ -27,6 +28,11 @@
     <!-- ============ NUEVO MOVIMIENTO ============ -->
     <section id="vista-nuevo" class="vista">
       <form id="form-nuevo" novalidate>
+        <div id="modo-edicion" class="edicion" hidden>
+          <span>✏️ Editando el movimiento <b id="edicion-id"></b></span>
+          <button type="button" id="cancelar-edicion" class="enlace">Cancelar</button>
+        </div>
+        <div id="soportes-existentes" class="soportes-existentes" hidden></div>
         <div class="adjunto" id="caja-adjunto">
           <label class="boton-adjunto" for="archivo">
             <span class="icono" aria-hidden="true">📎</span>
@@ -125,6 +131,14 @@
       <p id="error-recientes" class="error" role="alert" hidden></p>
       <input type="file" id="archivo-extra" accept="image/*,application/pdf" hidden>
       <div id="lista-recientes"></div>
+    </section>
+
+    <!-- ============ RESUMEN ============ -->
+    <section id="vista-resumen" class="vista" hidden>
+      <p id="cargando-resumen" class="pequeno" hidden>Cargando…</p>
+      <p id="error-resumen" class="error" role="alert" hidden></p>
+      <div id="contenido-resumen"></div>
+      <p class="pequeno centro">Viene de las hojas Bancos y Tasas; se actualiza sola.</p>
     </section>
 
     <!-- ============ AJUSTES ============ -->

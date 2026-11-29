@@ -7,7 +7,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const LS = { pin: 'cc_pin', listas: 'cc_listas' };
-  const estado = { movimiento: 'Salida', moneda: 'COP', archivos: [], listas: null };
+  const estado = { movimiento: 'Salida', moneda: 'COP', archivos: [], listas: null, editando: null };
   const MAX_SOPORTES = 3;
 
   /* ---------------- servidor ---------------- */
@@ -36,6 +36,7 @@
     document.querySelectorAll('.vista').forEach(s => { s.hidden = s.id !== 'vista-' + vista; });
     if (vista === 'pendientes') cargarPendientes();
     if (vista === 'recientes') cargarRecientes();
+    if (vista === 'resumen') cargarResumen();
     window.scrollTo(0, 0);
   }
   document.querySelectorAll('.pestanas button').forEach(b => b.addEventListener('click', () => mostrar(b.dataset.vista)));
@@ -125,7 +126,8 @@
   function pintarAdjuntos() {
     const n = estado.archivos.length;
     $('caja-adjunto').classList.toggle('con-archivo', n > 0);
-    $('texto-adjunto').textContent = n === 0 ? 'Foto o PDF del recibo' : (n < MAX_SOPORTES ? 'Agregar otro soporte' : 'Ya tienes 3 soportes');
+    const cupo = cupoSoportes();
+    $('texto-adjunto').textContent = cupo <= 0 ? 'Ya tiene 3 soportes' : (n === 0 ? (estado.editando ? 'Agregar soporte' : 'Foto o PDF del recibo') : (n < cupo ? 'Agregar otro soporte' : 'Ya completaste los 3 soportes'));
     const cont = $('lista-adjuntos'); cont.innerHTML = '';
     estado.archivos.forEach((f, i) => {
       const d = document.createElement('div'); d.className = 'adj';
@@ -137,9 +139,10 @@
       d.appendChild(q); cont.appendChild(d);
     });
   }
+  function cupoSoportes() { return MAX_SOPORTES - (estado.editando ? estado.editando.soportes.length : 0); }
   function agregarArchivos(lista) {
     for (const f of Array.from(lista || [])) {
-      if (estado.archivos.length >= MAX_SOPORTES) break;
+      if (estado.archivos.length >= cupoSoportes()) break;
       estado.archivos.push(f);
     }
     pintarAdjuntos();
@@ -179,6 +182,8 @@
     return d.toISOString().slice(0, 10);
   }
   function limpiarFormulario() {
+    estado.editando = null;
+    $('modo-edicion').hidden = true; $('soportes-existentes').hidden = true; $('boton-guardar').textContent = 'Guardar';
     $('form-nuevo').reset();
     $('fecha').value = hoy();
     elegirSegmento('seg-movimiento', 'movimiento', 'Salida');
@@ -213,10 +218,12 @@
         archivos.push({ nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) });
       }
       ocupado(true, 'Guardando…');
-      const r = await api('guardar', { datos: datos, archivos: archivos });
+      const editando = estado.editando;
+      const r = editando ? await api('editar', { id: editando.id, datos: datos, archivos: archivos })
+                         : await api('guardar', { datos: datos, archivos: archivos });
       $('form-nuevo').hidden = true; $('resultado').hidden = false;
-      $('resultado-texto').textContent = 'Quedó como el movimiento ' + String(r.id).padStart(3, '0') + ': ' +
-        (datos.detalle || datos.tipo) + ' · ' + (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '.';
+      $('resultado-texto').textContent = (editando ? 'Cambios guardados en el movimiento ' : 'Quedó como el movimiento ') +
+        String(r.id).padStart(3, '0') + ': ' + (datos.detalle || datos.tipo) + ' · ' + (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '.';
       $('resultado-soporte').textContent = r.soportes && r.soportes.length ? 'Soportes: ' + r.soportes.join(' · ') : 'Sin soporte adjunto.';
       actualizarGlobo();
     } catch (err) {
@@ -250,7 +257,8 @@
     $('sin-pendientes').hidden = filas.length > 0;
     const L = estado.listas || { cuenta: ['Por definir'], apartamento: ['Por definir'] };
     filas.forEach(f => {
-      const t = document.createElement('div'); t.className = 'tarjeta pendiente';
+      const t = document.createElement('div'); t.className = 'tarjeta pendiente tocable';
+      t.addEventListener('click', ev => { if (!ev.target.closest('select, button, a, label')) abrirEdicion(f.id); });
       const fecha = f.fecha ? f.fecha.split('-').reverse().join('/') : '';
       t.innerHTML =
         '<div class="linea1"><span>' + String(f.id).padStart(3, '0') + ' · ' + esc(f.detalle || f.tipo) + '</span>' +
@@ -258,7 +266,8 @@
         '<div class="pequeno">' + fecha + ' · ' + esc(f.tipo) + ' · ' + esc(f.movimiento) +
         (f.soporte ? ' · <a href="' + esc(f.soporte) + '" target="_blank" rel="noopener">ver soporte</a>' : '') + '</div>' +
         (f.faltaCuenta ? '<span class="falta">Falta la cuenta</span>' : '') + (f.faltaApto ? '<span class="falta">Falta el apartamento</span>' : '') +
-        (f.porConfirmar ? '<span class="leido">Leído automáticamente: revisa</span><div class="notas-leido">' + esc(f.notas) + '</div>' : '');
+        (f.porConfirmar ? '<span class="leido">Leído automáticamente: revisa</span><div class="notas-leido">' + esc(f.notas) + '</div>' : '') +
+        '<div class="ver">Toca aquí para ver y editar todo ›</div>';
       const acc = document.createElement('div'); acc.className = 'acciones';
       const sels = {};
       [['cuenta', 'Cuenta', f.cuenta], ['apartamento', 'Apartamento', f.apartamento]].forEach(([k, et, val]) => {
@@ -298,7 +307,8 @@
       const r = await api('recientes', { cuantos: 30 });
       const cont = $('lista-recientes'); cont.innerHTML = '';
       r.filas.forEach(f => {
-        const t = document.createElement('div'); t.className = 'tarjeta reciente';
+        const t = document.createElement('div'); t.className = 'tarjeta reciente tocable';
+        t.addEventListener('click', ev => { if (!ev.target.closest('button, a')) abrirEdicion(f.id); });
         const fecha = f.fecha ? f.fecha.split('-').reverse().join('/') : '';
         t.innerHTML = '<div class="linea1"><span>' + String(f.id).padStart(3, '0') + ' · ' + esc(f.detalle || f.tipo) + '</span>' +
           '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor || 0) + '</span></div>' +
@@ -326,6 +336,72 @@
     } catch (err) { alert(textoError(err)); }
     finally { ocupado(false); }
   });
+
+  /* ---------------- editar un movimiento completo ---------------- */
+  function ponerEnLista(sel, valor) {
+    const s = $(sel); const v = valor == null ? '' : String(valor);
+    if (v && ![...s.options].some(o => o.value === v)) { const o = document.createElement('option'); o.value = o.textContent = v; s.appendChild(o); }
+    s.value = v;
+  }
+  async function abrirEdicion(id) {
+    try {
+      ocupado(true, 'Abriendo el movimiento…');
+      const r = await api('obtener', { id: id });
+      const m = r.mov;
+      limpiarFormulario();
+      estado.editando = m;
+      $('resultado').hidden = true; $('form-nuevo').hidden = false;
+      $('edicion-id').textContent = String(m.id).padStart(3, '0');
+      $('modo-edicion').hidden = false;
+      $('fecha').value = m.fecha;
+      elegirSegmento('seg-movimiento', 'movimiento', m.movimiento || 'Salida');
+      ponerEnLista('tipo', m.tipo); actualizarDetalles();
+      $('detalle').value = m.detalle || ''; mostrarSugerido();
+      $('valor').value = m.valor === '' || m.valor == null ? '' : String(m.valor);
+      elegirSegmento('seg-moneda', 'moneda', m.moneda || 'COP'); leerValor();
+      ponerEnLista('cuenta', m.cuenta); ponerEnLista('estado', m.estado || 'Pagado');
+      ponerEnLista('casa', m.casa); ponerEnLista('apartamento', m.apartamento);
+      $('notas').value = m.notas || '';
+      const se = $('soportes-existentes');
+      se.innerHTML = m.soportes.length ? '<b>Soportes guardados (' + m.soportes.length + ' de 3):</b>' : '<b>Sin soportes todavía.</b>';
+      m.soportes.forEach(s => { const a = document.createElement('a'); a.href = s.enlace; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '📎 ' + s.nombre; se.appendChild(a); });
+      se.hidden = false;
+      pintarAdjuntos();
+      $('boton-guardar').textContent = m.porConfirmar ? 'Confirmar y guardar' : 'Guardar cambios';
+      mostrar('nuevo');
+    } catch (e) { alert(textoError(e)); }
+    finally { ocupado(false); }
+  }
+  $('cancelar-edicion').addEventListener('click', () => { limpiarFormulario(); window.scrollTo(0, 0); });
+
+  /* ---------------- resumen (hojas Bancos y Tasas) ---------------- */
+  async function cargarResumen() {
+    mostrarError('error-resumen', '');
+    if (!localStorage.getItem(LS.pin)) { mostrarError('error-resumen', 'Primero escribe el PIN en Ajustes.'); return; }
+    $('cargando-resumen').hidden = false;
+    try {
+      const r = await api('resumen');
+      const c = $('contenido-resumen'); c.innerHTML = '';
+      const tarjeta = (html, clase) => { const d = document.createElement('div'); d.className = 'tarjeta resumen ' + (clase || ''); d.innerHTML = html; c.appendChild(d); };
+      const fila = (et, num, cl) => '<span class="et">' + esc(et) + '</span><span class="num ' + (cl || '') + '">' + esc(num || '-') + '</span>';
+      r.bancos.forEach(b => {
+        const esTotal = /total/i.test(b.banco);
+        const dif = String(b.diferencia || '').trim();
+        tarjeta('<h2>' + esc(b.banco) + '</h2><div class="grande">' + esc(b.actual) + '</div><div class="pequeno">saldo según tus registros</div>' +
+          '<div class="cifras">' + fila('Saldo inicial', b.inicial) + fila('Entradas', b.entradas, 'ok') + fila('Salidas', b.salidas, 'mal') +
+          (esTotal ? '' : fila('Último saldo del banco' + (b.fechaSaldoBanco ? ' (' + b.fechaSaldoBanco + ')' : ''), b.saldoBanco) +
+            fila('Diferencia con el banco', dif || '-', dif && !/^\$?\s*-?0([.,]0+)?$|^-$/.test(dif) ? 'mal' : 'ok')) + '</div>',
+          'banco-' + (b.banco || '').split(' ')[0]);
+      });
+      if (r.mes) tarjeta('<h2>Este mes · ' + esc(r.mes.nombre) + '</h2><div class="cifras">' + fila('Entró', r.mes.total[0], 'ok') +
+        fila('Salió', r.mes.total[1], 'mal') + fila('Neto', r.mes.total[2]) + '</div>');
+      tarjeta('<h2>Por definir</h2><div class="cifras">' + fila('Movimientos sin cuenta', r.porDefinir.cantidad) +
+        fila('Pendientes de revisar', String(r.pendientes)) + '</div>');
+      tarjeta('<h2>Dólar</h2><div class="cifras">' + fila('Promedio del ' + r.dolar.fecha, '$' + r.dolar.promedio) +
+        fila('Fuentes', r.dolar.fuentes) + '</div>');
+    } catch (e) { mostrarError('error-resumen', textoError(e)); }
+    finally { $('cargando-resumen').hidden = true; }
+  }
 
   /* ---------------- ajustes ---------------- */
   $('form-ajustes').addEventListener('submit', async e => {
