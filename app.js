@@ -1,0 +1,324 @@
+/* Cuentas Claras · app del celular
+ * Habla con el Apps Script de la hoja (window.CC_SERVIDOR). Todo pedido lleva el PIN guardado en este celular.
+ * Vistas: Nuevo movimiento · Por definir · Ajustes.
+ * Si la app se abre desde "Compartir" (WhatsApp), el service worker deja el archivo en caché y aquí se adjunta solo.
+ */
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const LS = { pin: 'cc_pin', listas: 'cc_listas' };
+  const estado = { movimiento: 'Salida', moneda: 'COP', archivo: null, listas: null };
+
+  /* ---------------- servidor ---------------- */
+  async function api(accion, extra) {
+    const pin = localStorage.getItem(LS.pin) || '';
+    const r = await fetch(window.CC_SERVIDOR, {
+      method: 'POST',
+      body: JSON.stringify(Object.assign({ pin: pin, accion: accion }, extra || {})),   // text/plain: sin "preflight"
+      redirect: 'follow',
+    });
+    if (!r.ok) throw new Error('El servidor respondió ' + r.status);
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'Error desconocido');
+    return j;
+  }
+  function textoError(e) {
+    if (!navigator.onLine) return 'No hay internet. Revisa la conexión e intenta otra vez; lo que escribiste sigue aquí.';
+    if (e instanceof TypeError) return 'No pude hablar con el servidor. Intenta otra vez en un momento.';
+    return e.message || String(e);
+  }
+  function ocupado(si, texto) { $('ocupado').hidden = !si; if (texto) $('ocupado-texto').textContent = texto; }
+
+  /* ---------------- vistas ---------------- */
+  function mostrar(vista) {
+    document.querySelectorAll('.pestanas button').forEach(b => b.classList.toggle('activa', b.dataset.vista === vista));
+    document.querySelectorAll('.vista').forEach(s => { s.hidden = s.id !== 'vista-' + vista; });
+    if (vista === 'pendientes') cargarPendientes();
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll('.pestanas button').forEach(b => b.addEventListener('click', () => mostrar(b.dataset.vista)));
+
+  /* ---------------- listas ---------------- */
+  function llenar(sel, opciones, porDefecto) {
+    const s = $(sel); const actual = s.value;
+    s.innerHTML = '';
+    opciones.forEach(o => { const op = document.createElement('option'); op.value = op.textContent = o; s.appendChild(op); });
+    s.value = opciones.includes(actual) ? actual : (opciones.includes(porDefecto) ? porDefecto : opciones[0] || '');
+  }
+  function aplicarListas(L) {
+    estado.listas = L;
+    llenar('tipo', L.tipo, 'Servicios');
+    llenar('cuenta', L.cuenta, 'Por definir');
+    llenar('estado', L.estado, 'Pagado');
+    llenar('casa', L.casa, L.casa[0]);
+    llenar('apartamento', L.apartamento, 'Por definir');
+    actualizarDetalles();
+  }
+  async function cargarListas() {
+    const guardadas = localStorage.getItem(LS.listas);
+    if (guardadas) { try { aplicarListas(JSON.parse(guardadas)); } catch (e) { /* se recargan abajo */ } }
+    if (!localStorage.getItem(LS.pin)) return;
+    try {
+      const L = await api('listas');
+      delete L.ok;
+      localStorage.setItem(LS.listas, JSON.stringify(L));
+      aplicarListas(L);
+    } catch (e) { if (!guardadas) mostrarError('error-nuevo', 'No pude traer las listas: ' + textoError(e)); }
+  }
+  function actualizarDetalles() {
+    if (!estado.listas) return;
+    const tipo = $('tipo').value;
+    const dl = $('lista-detalles'); dl.innerHTML = '';
+    estado.listas.conceptos.filter(c => !tipo || c.tipo === tipo).forEach(c => {
+      const o = document.createElement('option'); o.value = c.detalle; dl.appendChild(o);
+    });
+    mostrarSugerido();
+  }
+  function mostrarSugerido() {
+    const caja = $('valor-sugerido'); caja.innerHTML = ''; caja.hidden = true;
+    if (!estado.listas) return;
+    const d = $('detalle').value.trim().toLowerCase();
+    const c = estado.listas.conceptos.find(x => x.detalle.toLowerCase() === d && x.valor);
+    if (!c) return;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = 'Valor de siempre: ' + pesos(c.valor) + ' · usar';
+    b.addEventListener('click', () => { $('valor').value = String(c.valor); leerValor(); });
+    caja.appendChild(b); caja.hidden = false;
+  }
+  $('tipo').addEventListener('change', actualizarDetalles);
+  $('detalle').addEventListener('input', mostrarSugerido);
+
+  /* ---------------- valores ---------------- */
+  function aNumero(x) {
+    let s = String(x || '').replace(/[^\d.,-]/g, '');
+    if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+    else if ((s.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(s)) s = s.replace(/\./g, '');
+    return Number(s);
+  }
+  function pesos(n) { return '$' + Number(n).toLocaleString('es-CO', { maximumFractionDigits: 2 }); }
+  function leerValor() {
+    const n = aNumero($('valor').value);
+    $('valor-leido').textContent = n > 0 ? (estado.moneda === 'USD' ? 'US' : '') + pesos(n) : '';
+  }
+  $('valor').addEventListener('input', leerValor);
+
+  function segmentos(id, clave, alCambiar) {
+    $(id).querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      $(id).querySelectorAll('button').forEach(x => x.classList.toggle('activo', x === b));
+      estado[clave] = b.dataset.valor;
+      if (alCambiar) alCambiar(b.dataset.valor);
+    }));
+  }
+  function elegirSegmento(id, clave, valor) {
+    $(id).querySelectorAll('button').forEach(x => x.classList.toggle('activo', x.dataset.valor === valor));
+    estado[clave] = valor;
+  }
+  segmentos('seg-movimiento', 'movimiento', v => {
+    if (v === 'Control' && estado.listas && estado.listas.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; actualizarDetalles(); }
+    if (v === 'Entrada' && $('tipo').value !== 'Ingreso' && estado.listas && estado.listas.tipo.includes('Ingreso')) { $('tipo').value = 'Ingreso'; actualizarDetalles(); }
+  });
+  segmentos('seg-moneda', 'moneda', leerValor);
+
+  /* ---------------- archivo adjunto ---------------- */
+  function ponerArchivo(f) {
+    estado.archivo = f || null;
+    $('caja-adjunto').classList.toggle('con-archivo', !!f);
+    $('vista-previa').hidden = !f;
+    $('texto-adjunto').textContent = f ? 'Cambiar archivo' : 'Foto o PDF del recibo';
+    if (!f) { $('previa-img').removeAttribute('src'); return; }
+    const esImg = /^image\//.test(f.type);
+    $('previa-img').hidden = !esImg; $('previa-pdf').hidden = esImg;
+    if (esImg) $('previa-img').src = URL.createObjectURL(f);
+    else $('previa-nombre').textContent = f.name || 'documento.pdf';
+  }
+  $('archivo').addEventListener('change', e => ponerArchivo(e.target.files[0]));
+  $('quitar-adjunto').addEventListener('click', () => { $('archivo').value = ''; ponerArchivo(null); });
+
+  /** Fotos: se achican (lado mayor 1800 px, JPEG) para que suban rápido. PDF y otros: tal cual. */
+  async function prepararArchivo(f) {
+    if (/^image\/(jpeg|png|webp|heic|heif)$/.test(f.type)) {
+      try {
+        const bmp = await createImageBitmap(f);
+        const k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
+        if (k < 1 || f.size > 900000) {
+          const c = document.createElement('canvas');
+          c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+          c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+          const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
+          return { blob: blob, tipo: 'image/jpeg', nombre: (f.name || 'foto').replace(/\.\w+$/, '') + '.jpg' };
+        }
+      } catch (e) { /* si el navegador no puede, se manda el original */ }
+    }
+    return { blob: f, tipo: f.type || 'application/octet-stream', nombre: f.name || 'archivo' };
+  }
+  function aBase64(blob) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(',')[1]);
+      r.onerror = () => rej(r.error);
+      r.readAsDataURL(blob);
+    });
+  }
+
+  /* ---------------- guardar ---------------- */
+  function mostrarError(id, t) { const p = $(id); p.textContent = t; p.hidden = !t; }
+  function hoy() {
+    const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 10);
+  }
+  function limpiarFormulario() {
+    $('form-nuevo').reset();
+    $('fecha').value = hoy();
+    elegirSegmento('seg-movimiento', 'movimiento', 'Salida');
+    elegirSegmento('seg-moneda', 'moneda', 'COP');
+    ponerArchivo(null);
+    if (estado.listas) aplicarListas(estado.listas);
+    leerValor(); mostrarError('error-nuevo', '');
+  }
+
+  $('form-nuevo').addEventListener('submit', async e => {
+    e.preventDefault();
+    mostrarError('error-nuevo', '');
+    if (!localStorage.getItem(LS.pin)) { mostrar('ajustes'); return; }
+    const valor = aNumero($('valor').value);
+    const faltan = [];
+    if (!$('fecha').value) faltan.push('la fecha');
+    if (!$('tipo').value) faltan.push('el tipo');
+    if (!(valor > 0)) faltan.push('el valor');
+    if (faltan.length) { mostrarError('error-nuevo', 'Falta ' + faltan.join(', ') + '.'); return; }
+
+    const datos = {
+      fecha: $('fecha').value, movimiento: estado.movimiento, tipo: $('tipo').value, detalle: $('detalle').value.trim(),
+      valor: valor, moneda: estado.moneda, cuenta: $('cuenta').value, estado: $('estado').value,
+      casa: $('casa').value, apartamento: $('apartamento').value, notas: $('notas').value.trim(),
+    };
+    $('boton-guardar').disabled = true;
+    try {
+      let archivo = null;
+      if (estado.archivo) {
+        ocupado(true, 'Preparando el archivo…');
+        const p = await prepararArchivo(estado.archivo);
+        archivo = { nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) };
+      }
+      ocupado(true, 'Guardando…');
+      const r = await api('guardar', { datos: datos, archivo: archivo });
+      $('form-nuevo').hidden = true; $('resultado').hidden = false;
+      $('resultado-texto').textContent = 'Quedó como el movimiento ' + String(r.id).padStart(3, '0') + ': ' +
+        (datos.detalle || datos.tipo) + ' · ' + (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '.';
+      $('resultado-soporte').textContent = r.soporte ? 'Soporte: ' + r.soporte.nombre : 'Sin soporte adjunto.';
+      actualizarGlobo();
+    } catch (err) {
+      mostrarError('error-nuevo', textoError(err));
+    } finally {
+      ocupado(false); $('boton-guardar').disabled = false;
+    }
+  });
+  $('otro').addEventListener('click', () => { $('resultado').hidden = true; $('form-nuevo').hidden = false; limpiarFormulario(); window.scrollTo(0, 0); });
+
+  /* ---------------- por definir ---------------- */
+  async function actualizarGlobo() {
+    try { const r = await api('pendientes'); pintarGlobo(r.filas.length); return r.filas; } catch (e) { return null; }
+  }
+  function pintarGlobo(n) { $('cuenta-pendientes').textContent = n; $('cuenta-pendientes').hidden = !n; }
+
+  async function cargarPendientes() {
+    mostrarError('error-pendientes', '');
+    if (!localStorage.getItem(LS.pin)) { mostrarError('error-pendientes', 'Primero escribe el PIN en Ajustes.'); return; }
+    $('cargando-pendientes').hidden = false;
+    try {
+      const r = await api('pendientes');
+      pintarGlobo(r.filas.length);
+      pintarPendientes(r.filas);
+    } catch (e) {
+      mostrarError('error-pendientes', textoError(e));
+    } finally { $('cargando-pendientes').hidden = true; }
+  }
+  function pintarPendientes(filas) {
+    const cont = $('lista-pendientes'); cont.innerHTML = '';
+    $('sin-pendientes').hidden = filas.length > 0;
+    const L = estado.listas || { cuenta: ['Por definir'], apartamento: ['Por definir'] };
+    filas.forEach(f => {
+      const t = document.createElement('div'); t.className = 'tarjeta pendiente';
+      const fecha = f.fecha ? f.fecha.split('-').reverse().join('/') : '';
+      t.innerHTML =
+        '<div class="linea1"><span>' + String(f.id).padStart(3, '0') + ' · ' + esc(f.detalle || f.tipo) + '</span>' +
+        '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor) + '</span></div>' +
+        '<div class="pequeno">' + fecha + ' · ' + esc(f.tipo) + ' · ' + esc(f.movimiento) +
+        (f.soporte ? ' · <a href="' + esc(f.soporte) + '" target="_blank" rel="noopener">ver soporte</a>' : '') + '</div>' +
+        (f.faltaCuenta ? '<span class="falta">Falta la cuenta</span>' : '') + (f.faltaApto ? '<span class="falta">Falta el apartamento</span>' : '');
+      const acc = document.createElement('div'); acc.className = 'acciones';
+      const sels = {};
+      [['cuenta', 'Cuenta', f.cuenta], ['apartamento', 'Apartamento', f.apartamento]].forEach(([k, et, val]) => {
+        const lab = document.createElement('label'); lab.textContent = et; lab.style.flex = '1';
+        const s = document.createElement('select');
+        (L[k] || []).forEach(o => { const op = document.createElement('option'); op.value = op.textContent = o; s.appendChild(op); });
+        s.value = val; lab.appendChild(s); acc.appendChild(lab); sels[k] = s;
+      });
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'principal'; b.textContent = 'Guardar';
+      b.addEventListener('click', async () => {
+        const cambios = {};
+        if (sels.cuenta.value !== f.cuenta) cambios.cuenta = sels.cuenta.value;
+        if (sels.apartamento.value !== f.apartamento) cambios.apartamento = sels.apartamento.value;
+        if (!Object.keys(cambios).length) return;
+        b.disabled = true; b.textContent = '…';
+        try {
+          await api('completar', { id: f.id, cambios: cambios });
+          const sigue = (cambios.cuenta || f.cuenta) === 'Por definir' || (cambios.apartamento || f.apartamento) === 'Por definir';
+          if (sigue) { f.cuenta = sels.cuenta.value; f.apartamento = sels.apartamento.value; b.textContent = '✔'; setTimeout(() => { b.textContent = 'Guardar'; b.disabled = false; }, 1200); }
+          else { t.remove(); const n = cont.children.length; pintarGlobo(n); $('sin-pendientes').hidden = n > 0; }
+        } catch (e) { b.disabled = false; b.textContent = 'Guardar'; alert(textoError(e)); }
+      });
+      acc.appendChild(b); t.appendChild(acc); cont.appendChild(t);
+    });
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+
+  /* ---------------- ajustes ---------------- */
+  $('form-ajustes').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pin = $('pin').value.trim();
+    if (!/^\d{4,8}$/.test(pin)) { $('mensaje-ajustes').textContent = 'El PIN tiene de 4 a 8 números.'; return; }
+    const anterior = localStorage.getItem(LS.pin);
+    localStorage.setItem(LS.pin, pin);
+    $('mensaje-ajustes').textContent = 'Probando…';
+    try {
+      await api('probar');
+      $('mensaje-ajustes').textContent = '✔ Listo, el PIN funciona.';
+      await cargarListas(); actualizarGlobo();
+      setTimeout(() => mostrar('nuevo'), 700);
+    } catch (err) {
+      if (anterior) localStorage.setItem(LS.pin, anterior); else localStorage.removeItem(LS.pin);
+      $('mensaje-ajustes').textContent = textoError(err);
+    }
+  });
+  let avisoInstalar = null;
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); avisoInstalar = e; $('boton-instalar').hidden = false; });
+  $('boton-instalar').addEventListener('click', async () => { if (avisoInstalar) { avisoInstalar.prompt(); avisoInstalar = null; $('boton-instalar').hidden = true; } });
+  $('version').textContent = window.CC_VERSION;
+
+  /* ---------------- internet ---------------- */
+  function red() { $('estado-red').hidden = navigator.onLine; }
+  window.addEventListener('online', red); window.addEventListener('offline', red); red();
+
+  /* ---------------- archivo compartido (WhatsApp → Compartir → Cuentas Claras) ---------------- */
+  async function tomarCompartido() {
+    if (!/[?&]compartido=1/.test(location.search) || !('caches' in window)) return;
+    try {
+      const c = await caches.open('cc-compartido');
+      const r = await c.match('compartido');
+      if (r) {
+        const blob = await r.blob();
+        const nombre = decodeURIComponent(r.headers.get('X-Nombre') || 'compartido');
+        ponerArchivo(new File([blob], nombre, { type: blob.type || r.headers.get('Content-Type') || '' }));
+        await c.delete('compartido');
+      }
+    } catch (e) { /* sin archivo */ }
+    history.replaceState(null, '', location.pathname);
+  }
+
+  /* ---------------- arranque ---------------- */
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  $('fecha').value = hoy();
+  if (!localStorage.getItem(LS.pin)) mostrar('ajustes');
+  cargarListas().then(() => { tomarCompartido(); if (localStorage.getItem(LS.pin)) actualizarGlobo(); });
+})();

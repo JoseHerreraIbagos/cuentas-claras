@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#373F6B">
+  <title>Cuentas Claras</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="iconos/icono-192.png">
+  <link rel="apple-touch-icon" href="iconos/icono-192.png">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <header class="barra">
+    <h1>Cuentas Claras</h1>
+    <span id="estado-red" class="estado-red" hidden>Sin internet</span>
+  </header>
+
+  <nav class="pestanas" role="tablist">
+    <button role="tab" data-vista="nuevo" class="activa">Nuevo</button>
+    <button role="tab" data-vista="pendientes">Por definir <span id="cuenta-pendientes" class="globo" hidden></span></button>
+    <button role="tab" data-vista="ajustes">Ajustes</button>
+  </nav>
+
+  <main>
+    <!-- ============ NUEVO MOVIMIENTO ============ -->
+    <section id="vista-nuevo" class="vista">
+      <form id="form-nuevo" novalidate>
+        <div class="adjunto" id="caja-adjunto">
+          <label class="boton-adjunto" for="archivo">
+            <span class="icono" aria-hidden="true">📎</span>
+            <span id="texto-adjunto">Foto o PDF del recibo</span>
+          </label>
+          <input type="file" id="archivo" accept="image/*,application/pdf" hidden>
+          <div id="vista-previa" class="vista-previa" hidden>
+            <img id="previa-img" alt="Vista previa del recibo">
+            <div id="previa-pdf" class="previa-pdf" hidden>📄 <span id="previa-nombre"></span></div>
+            <button type="button" id="quitar-adjunto" class="enlace">Quitar</button>
+          </div>
+        </div>
+
+        <fieldset class="grupo">
+          <legend>¿Qué pasó con la plata?</legend>
+          <div class="segmentos" id="seg-movimiento">
+            <button type="button" data-valor="Salida" class="activo salida">Salió</button>
+            <button type="button" data-valor="Entrada" class="entrada">Entró</button>
+            <button type="button" data-valor="Control" class="control">Saldo del banco</button>
+          </div>
+        </fieldset>
+
+        <div class="fila-2">
+          <label>Fecha
+            <input type="date" id="fecha" required>
+          </label>
+          <label>Tipo
+            <select id="tipo" required></select>
+          </label>
+        </div>
+
+        <label>Detalle
+          <input type="text" id="detalle" list="lista-detalles" autocomplete="off" placeholder="EPM, Internet, Jardín…">
+          <datalist id="lista-detalles"></datalist>
+        </label>
+        <div id="valor-sugerido" class="sugerido" hidden></div>
+
+        <div class="fila-2">
+          <label>Valor
+            <input type="text" id="valor" inputmode="decimal" placeholder="0" required>
+            <small id="valor-leido" class="ayuda"></small>
+          </label>
+          <fieldset class="grupo">
+            <legend>Moneda</legend>
+            <div class="segmentos" id="seg-moneda">
+              <button type="button" data-valor="COP" class="activo">COP</button>
+              <button type="button" data-valor="USD">USD</button>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="fila-2">
+          <label>Cuenta
+            <select id="cuenta"></select>
+          </label>
+          <label>Estado
+            <select id="estado"></select>
+          </label>
+        </div>
+
+        <div class="fila-2">
+          <label>Casa
+            <select id="casa"></select>
+          </label>
+          <label>Apartamento
+            <select id="apartamento"></select>
+          </label>
+        </div>
+
+        <label>Notas
+          <textarea id="notas" rows="2" placeholder="Opcional"></textarea>
+        </label>
+
+        <p id="error-nuevo" class="error" role="alert" hidden></p>
+        <button type="submit" class="principal" id="boton-guardar">Guardar</button>
+      </form>
+
+      <div id="resultado" class="tarjeta exito" hidden>
+        <h2>✔ Guardado</h2>
+        <p id="resultado-texto"></p>
+        <p id="resultado-soporte" class="pequeno"></p>
+        <button type="button" class="principal" id="otro">Registrar otro</button>
+      </div>
+    </section>
+
+    <!-- ============ POR DEFINIR ============ -->
+    <section id="vista-pendientes" class="vista" hidden>
+      <p class="explica">Movimientos a los que les falta la cuenta o el apartamento. Complétalos cuando sepas; la hoja se actualiza sola.</p>
+      <p id="cargando-pendientes" class="pequeno" hidden>Cargando…</p>
+      <p id="error-pendientes" class="error" role="alert" hidden></p>
+      <div id="lista-pendientes"></div>
+      <p id="sin-pendientes" class="explica" hidden>🎉 No hay nada por definir.</p>
+    </section>
+
+    <!-- ============ AJUSTES ============ -->
+    <section id="vista-ajustes" class="vista" hidden>
+      <form id="form-ajustes" class="tarjeta">
+        <h2>PIN</h2>
+        <p class="explica">El PIN protege tus cuentas. Se escribe una sola vez en este celular. Se cambia en la hoja: menú Cuentas Claras › Cambiar el PIN de la app.</p>
+        <label>PIN
+          <input type="password" id="pin" inputmode="numeric" autocomplete="off" minlength="4" maxlength="8" required>
+        </label>
+        <p id="mensaje-ajustes" class="pequeno" role="status"></p>
+        <button type="submit" class="principal">Guardar y probar</button>
+      </form>
+      <div class="tarjeta">
+        <h2>Instalar</h2>
+        <p class="explica">En Chrome, toca el menú ⋮ y luego <b>Agregar a la pantalla principal</b> (o <b>Instalar app</b>). Así Cuentas Claras sale en el menú <b>Compartir</b> de WhatsApp.</p>
+        <button type="button" id="boton-instalar" class="secundario" hidden>Instalar ahora</button>
+      </div>
+      <p class="pequeno centro">Versión <span id="version"></span></p>
+    </section>
+  </main>
+
+  <div id="ocupado" class="ocupado" hidden><div class="ruedita"></div><p id="ocupado-texto">Guardando…</p></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
