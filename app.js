@@ -7,7 +7,8 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const LS = { pin: 'cc_pin', listas: 'cc_listas' };
-  const estado = { movimiento: 'Salida', moneda: 'COP', archivo: null, listas: null };
+  const estado = { movimiento: 'Salida', moneda: 'COP', archivos: [], listas: null };
+  const MAX_SOPORTES = 3;
 
   /* ---------------- servidor ---------------- */
   async function api(accion, extra) {
@@ -34,6 +35,7 @@
     document.querySelectorAll('.pestanas button').forEach(b => b.classList.toggle('activa', b.dataset.vista === vista));
     document.querySelectorAll('.vista').forEach(s => { s.hidden = s.id !== 'vista-' + vista; });
     if (vista === 'pendientes') cargarPendientes();
+    if (vista === 'recientes') cargarRecientes();
     window.scrollTo(0, 0);
   }
   document.querySelectorAll('.pestanas button').forEach(b => b.addEventListener('click', () => mostrar(b.dataset.vista)));
@@ -120,19 +122,29 @@
   segmentos('seg-moneda', 'moneda', leerValor);
 
   /* ---------------- archivo adjunto ---------------- */
-  function ponerArchivo(f) {
-    estado.archivo = f || null;
-    $('caja-adjunto').classList.toggle('con-archivo', !!f);
-    $('vista-previa').hidden = !f;
-    $('texto-adjunto').textContent = f ? 'Cambiar archivo' : 'Foto o PDF del recibo';
-    if (!f) { $('previa-img').removeAttribute('src'); return; }
-    const esImg = /^image\//.test(f.type);
-    $('previa-img').hidden = !esImg; $('previa-pdf').hidden = esImg;
-    if (esImg) $('previa-img').src = URL.createObjectURL(f);
-    else $('previa-nombre').textContent = f.name || 'documento.pdf';
+  function pintarAdjuntos() {
+    const n = estado.archivos.length;
+    $('caja-adjunto').classList.toggle('con-archivo', n > 0);
+    $('texto-adjunto').textContent = n === 0 ? 'Foto o PDF del recibo' : (n < MAX_SOPORTES ? 'Agregar otro soporte' : 'Ya tienes 3 soportes');
+    const cont = $('lista-adjuntos'); cont.innerHTML = '';
+    estado.archivos.forEach((f, i) => {
+      const d = document.createElement('div'); d.className = 'adj';
+      d.innerHTML = /^image\//.test(f.type) ? '<img alt="Soporte ' + (i + 1) + '">' : '<div class="pdf">📄</div>';
+      if (/^image\//.test(f.type)) d.querySelector('img').src = URL.createObjectURL(f);
+      const nom = document.createElement('div'); nom.textContent = (i + 1) + '. ' + (f.name || 'archivo'); d.appendChild(nom);
+      const q = document.createElement('button'); q.type = 'button'; q.textContent = '×'; q.title = 'Quitar';
+      q.addEventListener('click', () => { estado.archivos.splice(i, 1); pintarAdjuntos(); });
+      d.appendChild(q); cont.appendChild(d);
+    });
   }
-  $('archivo').addEventListener('change', e => ponerArchivo(e.target.files[0]));
-  $('quitar-adjunto').addEventListener('click', () => { $('archivo').value = ''; ponerArchivo(null); });
+  function agregarArchivos(lista) {
+    for (const f of Array.from(lista || [])) {
+      if (estado.archivos.length >= MAX_SOPORTES) break;
+      estado.archivos.push(f);
+    }
+    pintarAdjuntos();
+  }
+  $('archivo').addEventListener('change', e => { agregarArchivos(e.target.files); e.target.value = ''; });
 
   /** Fotos: se achican (lado mayor 1800 px, JPEG) para que suban rápido. PDF y otros: tal cual. */
   async function prepararArchivo(f) {
@@ -171,7 +183,7 @@
     $('fecha').value = hoy();
     elegirSegmento('seg-movimiento', 'movimiento', 'Salida');
     elegirSegmento('seg-moneda', 'moneda', 'COP');
-    ponerArchivo(null);
+    estado.archivos = []; pintarAdjuntos();
     if (estado.listas) aplicarListas(estado.listas);
     leerValor(); mostrarError('error-nuevo', '');
   }
@@ -194,18 +206,18 @@
     };
     $('boton-guardar').disabled = true;
     try {
-      let archivo = null;
-      if (estado.archivo) {
-        ocupado(true, 'Preparando el archivo…');
-        const p = await prepararArchivo(estado.archivo);
-        archivo = { nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) };
+      const archivos = [];
+      for (const [i, f] of estado.archivos.entries()) {
+        ocupado(true, 'Preparando el soporte ' + (i + 1) + '…');
+        const p = await prepararArchivo(f);
+        archivos.push({ nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) });
       }
       ocupado(true, 'Guardando…');
-      const r = await api('guardar', { datos: datos, archivo: archivo });
+      const r = await api('guardar', { datos: datos, archivos: archivos });
       $('form-nuevo').hidden = true; $('resultado').hidden = false;
       $('resultado-texto').textContent = 'Quedó como el movimiento ' + String(r.id).padStart(3, '0') + ': ' +
         (datos.detalle || datos.tipo) + ' · ' + (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '.';
-      $('resultado-soporte').textContent = r.soporte ? 'Soporte: ' + r.soporte.nombre : 'Sin soporte adjunto.';
+      $('resultado-soporte').textContent = r.soportes && r.soportes.length ? 'Soportes: ' + r.soportes.join(' · ') : 'Sin soporte adjunto.';
       actualizarGlobo();
     } catch (err) {
       mostrarError('error-nuevo', textoError(err));
@@ -245,7 +257,8 @@
         '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor) + '</span></div>' +
         '<div class="pequeno">' + fecha + ' · ' + esc(f.tipo) + ' · ' + esc(f.movimiento) +
         (f.soporte ? ' · <a href="' + esc(f.soporte) + '" target="_blank" rel="noopener">ver soporte</a>' : '') + '</div>' +
-        (f.faltaCuenta ? '<span class="falta">Falta la cuenta</span>' : '') + (f.faltaApto ? '<span class="falta">Falta el apartamento</span>' : '');
+        (f.faltaCuenta ? '<span class="falta">Falta la cuenta</span>' : '') + (f.faltaApto ? '<span class="falta">Falta el apartamento</span>' : '') +
+        (f.porConfirmar ? '<span class="leido">Leído automáticamente: revisa</span><div class="notas-leido">' + esc(f.notas) + '</div>' : '');
       const acc = document.createElement('div'); acc.className = 'acciones';
       const sels = {};
       [['cuenta', 'Cuenta', f.cuenta], ['apartamento', 'Apartamento', f.apartamento]].forEach(([k, et, val]) => {
@@ -254,15 +267,17 @@
         (L[k] || []).forEach(o => { const op = document.createElement('option'); op.value = op.textContent = o; s.appendChild(op); });
         s.value = val; lab.appendChild(s); acc.appendChild(lab); sels[k] = s;
       });
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'principal'; b.textContent = 'Guardar';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'principal'; b.textContent = f.porConfirmar ? 'Confirmar' : 'Guardar';
       b.addEventListener('click', async () => {
         const cambios = {};
         if (sels.cuenta.value !== f.cuenta) cambios.cuenta = sels.cuenta.value;
         if (sels.apartamento.value !== f.apartamento) cambios.apartamento = sels.apartamento.value;
+        if (f.porConfirmar) cambios.confirmar = true;   // al guardar, la lectura automática queda confirmada
         if (!Object.keys(cambios).length) return;
         b.disabled = true; b.textContent = '…';
         try {
           await api('completar', { id: f.id, cambios: cambios });
+          if (cambios.confirmar) f.porConfirmar = false;
           const sigue = (cambios.cuenta || f.cuenta) === 'Por definir' || (cambios.apartamento || f.apartamento) === 'Por definir';
           if (sigue) { f.cuenta = sels.cuenta.value; f.apartamento = sels.apartamento.value; b.textContent = '✔'; setTimeout(() => { b.textContent = 'Guardar'; b.disabled = false; }, 1200); }
           else { t.remove(); const n = cont.children.length; pintarGlobo(n); $('sin-pendientes').hidden = n > 0; }
@@ -272,6 +287,45 @@
     });
   }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+
+  /* ---------------- recientes: agregar soporte a un movimiento existente ---------------- */
+  let paraSoporte = null;
+  async function cargarRecientes() {
+    mostrarError('error-recientes', '');
+    if (!localStorage.getItem(LS.pin)) { mostrarError('error-recientes', 'Primero escribe el PIN en Ajustes.'); return; }
+    $('cargando-recientes').hidden = false;
+    try {
+      const r = await api('recientes', { cuantos: 30 });
+      const cont = $('lista-recientes'); cont.innerHTML = '';
+      r.filas.forEach(f => {
+        const t = document.createElement('div'); t.className = 'tarjeta reciente';
+        const fecha = f.fecha ? f.fecha.split('-').reverse().join('/') : '';
+        t.innerHTML = '<div class="linea1"><span>' + String(f.id).padStart(3, '0') + ' · ' + esc(f.detalle || f.tipo) + '</span>' +
+          '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor || 0) + '</span></div>' +
+          '<div class="pequeno">' + fecha + ' · ' + esc(f.tipo) + ' · ' + esc(f.cuenta) + '</div>' +
+          (f.porConfirmar ? '<span class="leido">Leído automáticamente: revisa en Por definir</span>' : '');
+        const acc = document.createElement('div'); acc.className = 'acciones';
+        const n = document.createElement('span'); n.className = 'pequeno'; n.textContent = f.soportes + ' de 3 soportes';
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'secundario'; b.textContent = '+ Soporte';
+        b.disabled = f.soportes >= 3;
+        b.addEventListener('click', () => { paraSoporte = { f: f, n: n, b: b }; $('archivo-extra').click(); });
+        acc.appendChild(n); acc.appendChild(b); t.appendChild(acc); cont.appendChild(t);
+      });
+    } catch (e) { mostrarError('error-recientes', textoError(e)); }
+    finally { $('cargando-recientes').hidden = true; }
+  }
+  $('archivo-extra').addEventListener('change', async e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file || !paraSoporte) return;
+    const { f, n, b } = paraSoporte;
+    try {
+      ocupado(true, 'Subiendo el soporte…');
+      const p = await prepararArchivo(file);
+      const r = await api('agregarSoporte', { id: f.id, archivo: { nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) } });
+      f.soportes = r.soportes.length; n.textContent = f.soportes + ' de 3 soportes ✔'; b.disabled = f.soportes >= 3;
+    } catch (err) { alert(textoError(err)); }
+    finally { ocupado(false); }
+  });
 
   /* ---------------- ajustes ---------------- */
   $('form-ajustes').addEventListener('submit', async e => {
@@ -305,13 +359,16 @@
     if (!/[?&]compartido=1/.test(location.search) || !('caches' in window)) return;
     try {
       const c = await caches.open('cc-compartido');
-      const r = await c.match('compartido');
-      if (r) {
+      const llegaron = [];
+      for (let i = 0; i < MAX_SOPORTES; i++) {
+        const r = await c.match('compartido-' + i);
+        if (!r) continue;
         const blob = await r.blob();
         const nombre = decodeURIComponent(r.headers.get('X-Nombre') || 'compartido');
-        ponerArchivo(new File([blob], nombre, { type: blob.type || r.headers.get('Content-Type') || '' }));
-        await c.delete('compartido');
+        llegaron.push(new File([blob], nombre, { type: blob.type || r.headers.get('Content-Type') || '' }));
+        await c.delete('compartido-' + i);
       }
+      agregarArchivos(llegaron);
     } catch (e) { /* sin archivo */ }
     history.replaceState(null, '', location.pathname);
   }

@@ -19,6 +19,7 @@
   <nav class="pestanas" role="tablist">
     <button role="tab" data-vista="nuevo" class="activa">Nuevo</button>
     <button role="tab" data-vista="pendientes">Por definir <span id="cuenta-pendientes" class="globo" hidden></span></button>
+    <button role="tab" data-vista="recientes">Recientes</button>
     <button role="tab" data-vista="ajustes">Ajustes</button>
   </nav>
 
@@ -31,12 +32,9 @@
             <span class="icono" aria-hidden="true">📎</span>
             <span id="texto-adjunto">Foto o PDF del recibo</span>
           </label>
-          <input type="file" id="archivo" accept="image/*,application/pdf" hidden>
-          <div id="vista-previa" class="vista-previa" hidden>
-            <img id="previa-img" alt="Vista previa del recibo">
-            <div id="previa-pdf" class="previa-pdf" hidden>📄 <span id="previa-nombre"></span></div>
-            <button type="button" id="quitar-adjunto" class="enlace">Quitar</button>
-          </div>
+          <input type="file" id="archivo" accept="image/*,application/pdf" multiple hidden>
+          <p class="pequeno">Puedes poner hasta 3 (por ejemplo la factura y el comprobante de pago).</p>
+          <div id="lista-adjuntos" class="lista-adjuntos"></div>
         </div>
 
         <fieldset class="grupo">
@@ -118,6 +116,15 @@
       <p id="error-pendientes" class="error" role="alert" hidden></p>
       <div id="lista-pendientes"></div>
       <p id="sin-pendientes" class="explica" hidden>🎉 No hay nada por definir.</p>
+    </section>
+
+    <!-- ============ RECIENTES ============ -->
+    <section id="vista-recientes" class="vista" hidden>
+      <p class="explica">Tus últimos movimientos. Toca "+ Soporte" para agregarle otra foto o PDF (por ejemplo la factura que llegó después). Cada movimiento admite hasta 3.</p>
+      <p id="cargando-recientes" class="pequeno" hidden>Cargando…</p>
+      <p id="error-recientes" class="error" role="alert" hidden></p>
+      <input type="file" id="archivo-extra" accept="image/*,application/pdf" hidden>
+      <div id="lista-recientes"></div>
     </section>
 
     <!-- ============ AJUSTES ============ -->

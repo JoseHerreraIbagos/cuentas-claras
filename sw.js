@@ -2,7 +2,7 @@
  * - Guarda la app en el celular para que abra rápido (los datos siempre van y vienen del servidor).
  * - Recibe lo que se comparte desde WhatsApp (POST a ./compartir), lo deja en caché y abre "Nuevo" con el archivo.
  */
-const VERSION = 'cc-1.0.0';
+const VERSION = 'cc-1.1.0';
 const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'app.js', 'config.js', 'manifest.webmanifest',
                   'iconos/icono-192.png', 'iconos/icono-512.png'];
 
@@ -22,10 +22,10 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       try {
         const fd = await e.request.formData();
-        const f = fd.getAll('archivo').find(x => x && typeof x === 'object');
-        if (f) {
-          const c = await caches.open('cc-compartido');
-          await c.put('compartido', new Response(f, { headers: {
+        const fs = fd.getAll('archivo').filter(x => x && typeof x === 'object').slice(0, 3);
+        const c = await caches.open('cc-compartido');
+        for (const [i, f] of fs.entries()) {
+          await c.put('compartido-' + i, new Response(f, { headers: {
             'Content-Type': f.type || 'application/octet-stream', 'X-Nombre': encodeURIComponent(f.name || 'compartido') } }));
         }
       } catch (err) { /* abre la app igual */ }
