@@ -13,13 +13,13 @@
 <body>
   <header class="barra">
     <h1>Cuentas Claras</h1>
-    <span id="estado-red" class="estado-red" hidden>Sin internet</span>
+    <span><span id="cola" class="estado-red" hidden></span> <span id="estado-red" class="estado-red" hidden>Sin internet</span></span>
   </header>
 
   <nav class="pestanas" role="tablist">
     <button role="tab" data-vista="nuevo" class="activa">Registro</button>
     <button role="tab" data-vista="pendientes">Por definir <span id="cuenta-pendientes" class="globo" hidden></span></button>
-    <button role="tab" data-vista="recientes">Recientes</button>
+    <button role="tab" data-vista="recientes">Movimientos</button>
     <button role="tab" data-vista="resumen">Resumen</button>
     <button role="tab" data-vista="ajustes">Ajustes</button>
   </nav>
@@ -32,6 +32,8 @@
           <span>✏️ Editando el movimiento <b id="edicion-id"></b></span>
           <button type="button" id="cancelar-edicion" class="enlace">Cancelar</button>
         </div>
+        <button type="button" id="repetir" class="secundario ancho" hidden>↻ Repetir: crear uno nuevo igual, con fecha de hoy</button>
+        <p id="aviso-repetir" class="aviso" hidden></p>
         <div id="soportes-existentes" class="soportes-existentes" hidden></div>
         <div class="adjunto" id="caja-adjunto">
           <label class="boton-adjunto" for="archivo">
@@ -39,7 +41,8 @@
             <span id="texto-adjunto">Foto o PDF del recibo</span>
           </label>
           <input type="file" id="archivo" accept="image/*,application/pdf" multiple hidden>
-          <p class="pequeno">Puedes poner hasta 3 (por ejemplo la factura y el comprobante de pago).</p>
+          <p class="pequeno">Puedes poner hasta 3 (por ejemplo la factura y el comprobante de pago). Toca una miniatura para verla en grande.</p>
+          <p class="pequeno solo-pc">En el computador también puedes arrastrar el archivo aquí o pegarlo con Ctrl+V.</p>
           <div id="lista-adjuntos" class="lista-adjuntos"></div>
         </div>
 
@@ -80,6 +83,8 @@
             </div>
           </fieldset>
         </div>
+
+        <p id="valor-extra" class="ayuda-caja" hidden></p>
 
         <div class="fila-2">
           <label>Cuenta
@@ -126,11 +131,28 @@
 
     <!-- ============ RECIENTES ============ -->
     <section id="vista-recientes" class="vista" hidden>
-      <p class="explica">Tus últimos movimientos. Toca "+ Soporte" para agregarle otra foto o PDF (por ejemplo la factura que llegó después). Cada movimiento admite hasta 3.</p>
+      <div class="filtros">
+        <input type="search" id="f-texto" placeholder="Buscar: EPM, Jorge, 401, 018…" autocomplete="off">
+        <div class="fila-2">
+          <select id="f-mes" aria-label="Mes"><option value="">Todos los meses</option></select>
+          <select id="f-tipo" aria-label="Tipo"><option value="">Todos los tipos</option></select>
+        </div>
+        <div class="fila-2">
+          <select id="f-cuenta" aria-label="Cuenta"><option value="">Todas las cuentas</option></select>
+          <select id="f-mov" aria-label="Movimiento">
+            <option value="">Salió y entró</option><option value="Salida">Solo lo que salió</option>
+            <option value="Entrada">Solo lo que entró</option><option value="Control">Saldos del banco</option>
+          </select>
+        </div>
+        <div id="f-totales" class="totales"></div>
+      </div>
+      <p class="explica">Toca un movimiento para ver y editar todo. "Repetir" crea uno nuevo igual con fecha de hoy; "+ Soporte" le agrega otra foto o PDF (hasta 3).</p>
       <p id="cargando-recientes" class="pequeno" hidden>Cargando…</p>
       <p id="error-recientes" class="error" role="alert" hidden></p>
       <input type="file" id="archivo-extra" accept="image/*,application/pdf" hidden>
       <div id="lista-recientes"></div>
+      <p id="sin-resultados" class="explica centro" hidden>No hay movimientos con esa búsqueda.</p>
+      <button type="button" id="mas-recientes" class="secundario ancho" hidden>Mostrar más</button>
     </section>
 
     <!-- ============ RESUMEN ============ -->
@@ -160,6 +182,15 @@
       <p class="pequeno centro">Versión <span id="version"></span></p>
     </section>
   </main>
+
+  <aside id="visor" class="visor" hidden>
+    <div class="visor-barra">
+      <span id="visor-titulo"></span>
+      <a id="visor-abrir" target="_blank" rel="noopener" hidden>Abrir en Drive</a>
+      <button type="button" id="visor-cerrar" aria-label="Cerrar">×</button>
+    </div>
+    <div id="visor-contenido" class="visor-contenido"></div>
+  </aside>
 
   <div id="ocupado" class="ocupado" hidden><div class="ruedita"></div><p id="ocupado-texto">Guardando…</p></div>
 

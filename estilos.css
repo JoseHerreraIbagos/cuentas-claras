@@ -84,3 +84,39 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul); bord
 .grande { font-size: 22px; font-weight: 700; color: var(--azul); }
 .ok { color: var(--verde-o); } .mal { color: var(--rojo-o); }
 .banco-Bancolombia { border-left: 5px solid #E6C200; } .banco-Davivienda { border-left: 5px solid #C8102E; }
+
+/* v1.3: buscar, repetir, visor de soportes, saldo rápido, dólar, cola sin internet, PC */
+.ancho { width: 100%; }
+.aviso { background: #EEF0F7; color: var(--azul); border-radius: 10px; padding: 8px 12px; font-size: 14px; margin: 0 0 10px; }
+#repetir { margin: 0 0 10px; }
+.ayuda-caja { background: #EEF0F7; color: var(--azul); border-radius: 10px; padding: 8px 12px; font-size: 14px; margin: 8px 0 0; }
+.filtros { background: #fff; border: 1px solid var(--borde); border-radius: 14px; padding: 6px 12px 10px; margin-bottom: 10px; }
+.filtros input, .filtros select { margin-top: 6px; padding: 9px 10px; font-size: 15px; }
+.filtros .fila-2 { gap: 6px; }
+.totales { font-size: 14px; color: var(--gris); margin-top: 8px; }
+.reciente .botones { display: flex; gap: 6px; }
+.sop-fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--fondo); }
+.enlace-azul { border: 0; background: none; color: var(--azul); font: inherit; font-size: 14px; text-align: left; padding: 6px 0; word-break: break-all; text-decoration: underline; cursor: pointer; }
+.adjunto.soltar { border-color: var(--azul); background: #EEF0F7; }
+.solo-pc { display: none; }
+@media (hover: hover) and (pointer: fine) { .solo-pc { display: block; } }
+.adj img, .adj .pdf { cursor: zoom-in; }
+.visor { position: fixed; inset: 0; z-index: 15; background: #1F2430; display: flex; flex-direction: column; }
+.visor-barra { display: flex; align-items: center; gap: 10px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); color: #fff; background: var(--azul); }
+.visor-barra span { flex: 1; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.visor-barra a { color: #fff; font-size: 14px; white-space: nowrap; }
+.visor-barra button { border: 0; background: rgba(255,255,255,.18); color: #fff; width: 36px; height: 36px; border-radius: 18px; font-size: 22px; line-height: 36px; padding: 0; cursor: pointer; }
+.visor-contenido { flex: 1; overflow: auto; padding: 8px; -webkit-overflow-scrolling: touch; }
+.visor-contenido img, .visor-contenido canvas { display: block; width: 100%; height: auto; margin: 0 auto 8px; background: #fff; cursor: zoom-in; }
+.visor-contenido img.zoom { width: 220%; max-width: none; cursor: zoom-out; }
+.visor-contenido p { color: #fff; }
+@media (min-width: 1000px) {
+  body.con-visor { padding-left: 50vw; }
+  .visor { inset: 0 auto 0 0; width: 50vw; }
+}
+.meses .mes-fila { display: grid; grid-template-columns: 1.1fr 1fr 1fr 1fr; gap: 4px; padding: 8px 0; border-top: 1px solid var(--fondo); font-size: 13px; cursor: pointer; }
+.meses .mes-fila.cab { cursor: default; color: var(--gris); border-top: 0; padding-top: 0; }
+.meses .num { text-align: right; }
+.fijo { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--fondo); font-size: 14px; }
+.fijo .secundario { margin-top: 0; padding: 6px 12px; }
+.resumen > .secundario { width: 100%; margin-top: 10px; }
