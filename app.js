@@ -1,28 +1,35 @@
-/* Cuentas Claras · app del celular
- * Habla con el Apps Script de la hoja (window.CC_SERVIDOR). Todo pedido lleva el PIN guardado en este celular.
- * Vistas: Registro (crear y editar) · Por definir · Movimientos (buscar y filtrar) · Resumen · Ajustes.
- * Sin internet, lo nuevo queda en una cola en el celular (IndexedDB) y se envía solo al volver la conexión.
- * Si la app se abre desde "Compartir" (WhatsApp), el service worker deja el archivo en caché y aquí se adjunta solo.
+/* Cuentas Claras · app del celular (versión 1.4)
+ * Habla con el Apps Script de la hoja (self.CC_SERVIDOR). Todo pedido lleva el PIN guardado en este celular.
+ * Vistas: Registro (el único lugar donde se crea o se cambia un movimiento) · Por definir · Movimientos · Resumen · Ajustes.
+ * Sin internet, lo nuevo queda en una cola en el celular (IndexedDB) y se envía solo al volver la conexión, aunque se cierre la app.
  */
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
   const LS = { pin: 'cc_pin', listas: 'cc_listas' };
-  const estado = { movimiento: 'Salida', moneda: 'COP', archivos: [], listas: null, editando: null, resumen: null, mesPedido: null };
-  const MAX_SOPORTES = 3;
+  const PD = 'Por definir';
+  const MAX_SOPORTES = 2;
+  const estado = { movimiento: PD, moneda: 'COP', archivos: [], listas: null, editando: null, resumen: null,
+                   textoCompartido: '', ultimaCarga: null };
 
-  /* ---------------- servidor ---------------- */
+  /* ---------------- servidor (con barra de carga) ---------------- */
+  let enCurso = 0;
+  function cargando(mas) { enCurso = Math.max(0, enCurso + mas); $('barra-carga').hidden = enCurso === 0; }
   async function api(accion, extra) {
     const pin = localStorage.getItem(LS.pin) || '';
-    const r = await fetch(window.CC_SERVIDOR, {
-      method: 'POST',
-      body: JSON.stringify(Object.assign({ pin: pin, accion: accion }, extra || {})),   // text/plain: sin "preflight"
-      redirect: 'follow',
-    });
-    if (!r.ok) throw new Error('El servidor respondió ' + r.status);
-    const j = await r.json();
-    if (!j.ok) throw new Error(j.error || 'Error desconocido');
-    return j;
+    cargando(1);
+    try {
+      const r = await fetch(self.CC_SERVIDOR, {
+        method: 'POST',
+        body: JSON.stringify(Object.assign({ pin: pin, accion: accion }, extra || {})),   // text/plain: sin "preflight"
+        redirect: 'follow',
+      });
+      if (!r.ok) throw new Error('El servidor respondió ' + r.status);
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || 'Error desconocido');
+      estado.ultimaCarga = new Date();
+      return j;
+    } finally { cargando(-1); pintarSync(); }
   }
   function textoError(e) {
     if (!navigator.onLine) return 'No hay internet. Revisa la conexión e intenta otra vez; lo que escribiste sigue aquí.';
@@ -30,14 +37,24 @@
     return e.message || String(e);
   }
   function ocupado(si, texto) { $('ocupado').hidden = !si; if (texto) $('ocupado-texto').textContent = texto; }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+  function mostrarError(id, t) { const p = $(id); p.textContent = t; p.hidden = !t; }
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  function nombreMes(m) { const p = String(m).split('-'); return MESES[Number(p[1]) - 1] + ' ' + p[0]; }
+  function fechaCorta(iso) { return iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : ''; }
+  function sinTildes(s) { return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+  function id3(id) { return String(id).padStart(3, '0'); }
+  function hoy() { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
+  function hora(d) { return d ? d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : ''; }
 
   /* ---------------- vistas ---------------- */
   function mostrar(vista) {
     document.querySelectorAll('.pestanas button').forEach(b => b.classList.toggle('activa', b.dataset.vista === vista));
     document.querySelectorAll('.vista').forEach(s => { s.hidden = s.id !== 'vista-' + vista; });
     if (vista === 'pendientes') cargarPendientes();
-    if (vista === 'recientes') cargarRecientes();
+    if (vista === 'recientes') cargarMovimientos();
     if (vista === 'resumen') cargarResumen();
+    if (vista === 'ajustes') pintarSync();
     if (vista !== 'nuevo') visor.cerrar();
     window.scrollTo(0, 0);
   }
@@ -49,16 +66,29 @@
     s.innerHTML = '';
     opciones.forEach(o => { const op = document.createElement('option'); op.value = op.textContent = o; s.appendChild(op); });
     s.value = opciones.includes(actual) ? actual : (opciones.includes(porDefecto) ? porDefecto : opciones[0] || '');
+    marcarPD(s);
   }
+  function marcarPD(s) { s.classList.toggle('es-pd', s.value === PD); }
+  ['tipo', 'detalle', 'cuenta', 'estado', 'apartamento'].forEach(id => $(id).addEventListener('change', () => marcarPD($(id))));
   function aplicarListas(L) {
     estado.listas = L;
-    llenar('tipo', L.tipo, 'Servicios');
-    llenar('cuenta', L.cuenta, 'Por definir');
-    llenar('estado', L.estado, 'Pagado');
-    llenar('casa', L.casa, L.casa[0]);
-    llenar('apartamento', L.apartamento, 'Por definir');
-    actualizarDetalles();
+    llenar('tipo', L.tipo, PD);
+    llenar('cuenta', L.cuenta, PD);
+    llenar('estado', L.estado, PD);
+    llenar('apartamento', L.apartamento.map(String), PD);
+    llenarDetalles();
   }
+  /** Detalle: solo lo que está en la lista (según el Tipo). "Por definir" siempre está; el botón + agrega uno nuevo. */
+  function llenarDetalles(valor) {
+    if (!estado.listas) return;
+    const s = $('detalle'), tipo = $('tipo').value, antes = valor != null ? valor : s.value;
+    const lista = estado.listas.conceptos.filter(c => tipo === PD || c.tipo === tipo).map(c => c.detalle);
+    const unicos = [PD].concat([...new Set(lista)].sort((a, b) => a.localeCompare(b)));
+    if (antes && !unicos.includes(antes)) unicos.push(antes);   // un detalle viejo que no está en la lista se conserva
+    llenar('detalle', unicos, PD);
+    s.value = unicos.includes(antes) ? antes : PD; marcarPD(s);
+  }
+  $('tipo').addEventListener('change', () => llenarDetalles());
   async function cargarListas() {
     const guardadas = localStorage.getItem(LS.listas);
     if (guardadas) { try { aplicarListas(JSON.parse(guardadas)); } catch (e) { /* se recargan abajo */ } }
@@ -67,31 +97,23 @@
       const L = await api('listas');
       delete L.ok;
       localStorage.setItem(LS.listas, JSON.stringify(L));
-      aplicarListas(L);
+      if (!estado.editando) aplicarListas(L); else estado.listas = L;
     } catch (e) { if (!guardadas) mostrarError('error-nuevo', 'No pude traer las listas: ' + textoError(e)); }
   }
-  function actualizarDetalles() {
-    if (!estado.listas) return;
+  $('mas-detalle').addEventListener('click', async () => {
     const tipo = $('tipo').value;
-    const dl = $('lista-detalles'); dl.innerHTML = '';
-    estado.listas.conceptos.filter(c => !tipo || c.tipo === tipo).forEach(c => {
-      const o = document.createElement('option'); o.value = c.detalle; dl.appendChild(o);
-    });
-    mostrarSugerido();
-  }
-  function mostrarSugerido() {
-    const caja = $('valor-sugerido'); caja.innerHTML = ''; caja.hidden = true;
-    if (!estado.listas) return;
-    const d = $('detalle').value.trim().toLowerCase();
-    const c = estado.listas.conceptos.find(x => x.detalle.toLowerCase() === d && x.valor);
-    if (!c) return;
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'chip'; b.textContent = 'Valor de siempre: ' + pesos(c.valor) + ' · usar';
-    b.addEventListener('click', () => { $('valor').value = String(c.valor); leerValor(); });
-    caja.appendChild(b); caja.hidden = false;
-  }
-  $('tipo').addEventListener('change', actualizarDetalles);
-  $('detalle').addEventListener('input', mostrarSugerido);
+    const nuevo = (prompt('Nuevo detalle' + (tipo !== PD ? ' para el tipo "' + tipo + '"' : '') + ' (por ejemplo: Gas, Portería, Arreglo baño):') || '').trim();
+    if (!nuevo) return;
+    try {
+      ocupado(true, 'Agregando a la lista…');
+      const r = await api('agregarDetalle', { tipo: tipo, detalle: nuevo });
+      const L = Object.assign({}, r); delete L.ok; delete L.detalle;
+      localStorage.setItem(LS.listas, JSON.stringify(L));
+      estado.listas = L;
+      llenarDetalles(r.detalle);
+    } catch (e) { alert(textoError(e)); }
+    finally { ocupado(false); }
+  });
 
   /* ---------------- valores ---------------- */
   function aNumero(x) {
@@ -100,7 +122,7 @@
     else if ((s.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(s)) s = s.replace(/\./g, '');
     return Number(s);
   }
-  function pesos(n) { return '$' + Number(n).toLocaleString('es-CO', { maximumFractionDigits: 2 }); }
+  function pesos(n) { return '$' + Number(n || 0).toLocaleString('es-CO', { maximumFractionDigits: 2 }); }
   function leerValor() {
     const n = aNumero($('valor').value);
     $('valor-leido').textContent = n > 0 ? (estado.moneda === 'USD' ? 'US' : '') + pesos(n) : '';
@@ -110,8 +132,7 @@
 
   function segmentos(id, clave, alCambiar) {
     $(id).querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
-      $(id).querySelectorAll('button').forEach(x => x.classList.toggle('activo', x === b));
-      estado[clave] = b.dataset.valor;
+      elegirSegmento(id, clave, b.dataset.valor);
       if (alCambiar) alCambiar(b.dataset.valor);
     }));
   }
@@ -120,18 +141,45 @@
     estado[clave] = valor;
   }
   segmentos('seg-movimiento', 'movimiento', v => {
-    if (v === 'Control' && estado.listas && estado.listas.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; actualizarDetalles(); }
-    if (v === 'Entrada' && $('tipo').value !== 'Ingreso' && estado.listas && estado.listas.tipo.includes('Ingreso')) { $('tipo').value = 'Ingreso'; actualizarDetalles(); }
+    const L = estado.listas;
+    if (v === 'Control' && L) {
+      if (L.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; llenarDetalles(); marcarPD($('tipo')); }
+      if (L.estado.includes('Control')) { $('estado').value = 'Control'; marcarPD($('estado')); }
+    }
+    if (v === 'Entrada' && L && $('tipo').value === PD && L.tipo.includes('Ingreso')) { $('tipo').value = 'Ingreso'; llenarDetalles(); marcarPD($('tipo')); }
+    if ((v === 'Entrada' || v === 'Salida') && $('estado').value === 'Control') { $('estado').value = PD; marcarPD($('estado')); }
     pintarAyudaValor();
   });
   segmentos('seg-moneda', 'moneda', leerValor);
+  $('cuenta').addEventListener('change', pintarAyudaValor);
 
-  /* ---------------- archivo adjunto ---------------- */
+  /** Debajo del valor: en USD, cuánto es en pesos; en "Saldo del banco", si cuadra con lo registrado. */
+  function pintarAyudaValor() {
+    const p = $('valor-extra'); let t = '';
+    const n = aNumero($('valor').value), L = estado.listas;
+    if (estado.moneda === 'USD' && L && L.dolar && L.dolar.promedio) {
+      t = (n > 0 ? '≈ ' + pesos(Math.round(n * L.dolar.promedio)) + ' en pesos, con el ' : 'En pesos se calcula con el ') +
+          'dólar del ' + fechaCorta(L.dolar.fecha) + ' (' + pesos(L.dolar.promedio) + ').';
+    } else if (estado.movimiento === 'Control') {
+      if (!estado.resumen) { if (localStorage.getItem(LS.pin) && navigator.onLine) api('resumen').then(r => { estado.resumen = r; pintarAyudaValor(); }).catch(() => {}); }
+      else {
+        const b = estado.resumen.bancos.find(x => x.banco === $('cuenta').value);
+        if (b) {
+          const reg = aNumero(b.actual) || 0;
+          t = 'Según tus registros, ' + b.banco + ' debería tener ' + pesos(reg) + '.';
+          if (n > 0) t += Math.round(n - reg) === 0 ? ' ✔ Cuadra.' : ' Diferencia: ' + pesos(n - reg) + ' (revisa si falta registrar algo).';
+        }
+      }
+    }
+    p.textContent = t; p.hidden = !t;
+  }
+
+  /* ---------------- archivos adjuntos ---------------- */
+  function cupoSoportes() { return MAX_SOPORTES - (estado.editando ? estado.editando.soportes.length : 0); }
   function pintarAdjuntos() {
-    const n = estado.archivos.length;
+    const n = estado.archivos.length, cupo = cupoSoportes();
     $('caja-adjunto').classList.toggle('con-archivo', n > 0);
-    const cupo = cupoSoportes();
-    $('texto-adjunto').textContent = cupo <= 0 ? 'Ya tiene 3 soportes' : (n === 0 ? (estado.editando ? 'Agregar soporte' : 'Foto o PDF del recibo') : (n < cupo ? 'Agregar otro soporte' : 'Ya completaste los 3 soportes'));
+    $('texto-adjunto').textContent = cupo <= 0 ? 'Ya tiene 2 soportes' : (n === 0 ? (estado.editando ? 'Agregar soporte' : 'Foto o PDF del recibo') : (n < cupo ? 'Agregar el otro soporte' : 'Ya están los 2 soportes'));
     const cont = $('lista-adjuntos'); cont.innerHTML = '';
     estado.archivos.forEach((f, i) => {
       const d = document.createElement('div'); d.className = 'adj';
@@ -143,8 +191,8 @@
       q.addEventListener('click', () => { estado.archivos.splice(i, 1); pintarAdjuntos(); });
       d.appendChild(q); cont.appendChild(d);
     });
+    $('leer-ia').hidden = !(n > 0 || (estado.editando && estado.editando.soportes.length));
   }
-  function cupoSoportes() { return MAX_SOPORTES - (estado.editando ? estado.editando.soportes.length : 0); }
   function agregarArchivos(lista) {
     const nuevos = [];
     for (const f of Array.from(lista || [])) {
@@ -154,6 +202,7 @@
     }
     pintarAdjuntos();
     if (nuevos.length && pantallaAncha()) verBlob(nuevos[0], nuevos[0].type, nuevos[0].name || 'Soporte');   // en el PC: al lado del formulario
+    return nuevos.length;
   }
   $('archivo').addEventListener('change', e => { agregarArchivos(e.target.files); e.target.value = ''; });
 
@@ -183,22 +232,54 @@
     });
   }
 
-  /* ---------------- guardar ---------------- */
-  function mostrarError(id, t) { const p = $(id); p.textContent = t; p.hidden = !t; }
-  function hoy() {
-    const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().slice(0, 10);
+  /* ---------------- leer con IA (botón + ruedita) ---------------- */
+  $('leer-ia').addEventListener('click', async () => {
+    const boton = $('leer-ia');
+    boton.hidden = true; $('leyendo').hidden = false;
+    const inicio = Date.now();
+    const reloj = setInterval(() => { $('leyendo-texto').textContent = 'Leyendo el recibo con IA… ' + Math.round((Date.now() - inicio) / 1000) + ' s'; }, 500);
+    try {
+      const extra = { texto: [estado.textoCompartido, $('notas').value].filter(Boolean).join('\n') };
+      if (estado.archivos.length) {
+        const p = await prepararArchivo(estado.archivos[0]);
+        extra.archivo = { nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) };
+      } else { extra.id = estado.editando.id; extra.n = 0; }
+      const r = await api('leer', extra);
+      llenarConLectura(r.datos, r.fuente);
+    } catch (e) { mostrarError('error-nuevo', 'No se pudo leer: ' + textoError(e)); }
+    finally { clearInterval(reloj); $('leyendo').hidden = true; $('leyendo-texto').textContent = 'Leyendo el recibo…'; pintarAdjuntos(); }
+  });
+  function llenarConLectura(d, fuente) {
+    document.querySelectorAll('.leido-ia').forEach(x => x.classList.remove('leido-ia'));
+    const marca = el => el.classList.add('leido-ia');
+    const poner = (id, v) => { if (v && v !== PD) { ponerEnLista(id, v); marcarPD($(id)); marca($(id)); } };
+    if (d.fecha) { $('fecha').value = d.fecha; marca($('fecha')); }
+    if (d.valor) { $('valor').value = String(d.valor); marca($('valor')); }
+    elegirSegmento('seg-moneda', 'moneda', d.moneda || 'COP');
+    if (d.movimiento && d.movimiento !== PD) { elegirSegmento('seg-movimiento', 'movimiento', d.movimiento); marca($('seg-movimiento')); }
+    poner('tipo', d.tipo); llenarDetalles(); poner('detalle', d.detalle);
+    poner('cuenta', d.cuenta); poner('apartamento', String(d.apartamento || '')); poner('estado', d.estado);
+    const nota = ['Leído con IA (' + fuente + ')', d.resumen, d.contraparte ? 'Contraparte: ' + d.contraparte : ''].filter(Boolean).join('. ');
+    $('notas').value = [$('notas').value.trim(), nota].filter(Boolean).join('\n');
+    leerValor();
+    $('aviso').textContent = '✨ La IA llenó lo marcado en amarillo (confianza ' + (d.confianza || '?') + '). Revísalo, corrige lo que haga falta y guarda.';
+    $('aviso').hidden = false;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  /* ---------------- guardar ---------------- */
   function limpiarFormulario() {
-    estado.editando = null;
-    $('modo-edicion').hidden = true; $('soportes-existentes').hidden = true; $('boton-guardar').textContent = 'Guardar';
-    $('repetir').hidden = true; $('aviso-repetir').hidden = true; visor.cerrar();
+    estado.editando = null; estado.textoCompartido = '';
+    $('modo-edicion').hidden = true; $('soportes-existentes').hidden = true; $('aviso').hidden = true;
+    $('boton-guardar').textContent = 'Guardar';
     $('form-nuevo').reset();
+    document.querySelectorAll('.leido-ia').forEach(x => x.classList.remove('leido-ia'));
     $('fecha').value = hoy();
-    elegirSegmento('seg-movimiento', 'movimiento', 'Salida');
+    elegirSegmento('seg-movimiento', 'movimiento', PD);
     elegirSegmento('seg-moneda', 'moneda', 'COP');
     estado.archivos = []; pintarAdjuntos();
     if (estado.listas) aplicarListas(estado.listas);
+    visor.cerrar();
     leerValor(); mostrarError('error-nuevo', '');
   }
 
@@ -209,18 +290,16 @@
     const valor = aNumero($('valor').value);
     const faltan = [];
     if (!$('fecha').value) faltan.push('la fecha');
-    if (!$('tipo').value) faltan.push('el tipo');
     if (!(valor > 0)) faltan.push('el valor');
-    if (faltan.length) { mostrarError('error-nuevo', 'Falta ' + faltan.join(', ') + '.'); return; }
-
+    if (faltan.length) { mostrarError('error-nuevo', 'Falta ' + faltan.join(' y ') + '. Lo demás puede quedar "Por definir".'); return; }
     const datos = {
-      fecha: $('fecha').value, movimiento: estado.movimiento, tipo: $('tipo').value, detalle: $('detalle').value.trim(),
+      fecha: $('fecha').value, movimiento: estado.movimiento, tipo: $('tipo').value, detalle: $('detalle').value,
       valor: valor, moneda: estado.moneda, cuenta: $('cuenta').value, estado: $('estado').value,
-      casa: $('casa').value, apartamento: $('apartamento').value, notas: $('notas').value.trim(),
+      apartamento: $('apartamento').value, notas: $('notas').value.trim(),
     };
-    $('boton-guardar').disabled = true;
     const editando = estado.editando;
     if (!editando) datos.idCliente = idNuevo();   // si se reenvía (cola sin internet), el servidor no lo duplica
+    $('boton-guardar').disabled = true;
     const archivos = [];
     try {
       for (const [i, f] of estado.archivos.entries()) {
@@ -228,24 +307,24 @@
         const p = await prepararArchivo(f);
         archivos.push({ nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) });
       }
-      ocupado(true, 'Guardando…');
+      ocupado(true, editando ? 'Guardando los cambios…' : 'Guardando…');
       const r = editando ? await api('editar', { id: editando.id, datos: datos, archivos: archivos })
                          : await api('guardar', { datos: datos, archivos: archivos });
       estado.resumen = null;
-      $('form-nuevo').hidden = true; $('resultado').hidden = false;
-      $('resultado-texto').textContent = (editando ? 'Cambios guardados en el movimiento ' : 'Quedó como el movimiento ') +
-        String(r.id).padStart(3, '0') + ': ' + (datos.detalle || datos.tipo) + ' · ' + (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '.';
-      $('resultado-soporte').textContent = r.soportes && r.soportes.length ? 'Soportes: ' + r.soportes.join(' · ') : 'Sin soporte adjunto.';
+      mostrarResultado('✔ Guardado', (editando ? 'Cambios guardados en el movimiento ' : 'Quedó como el movimiento ') + id3(r.id) + ': ' +
+        (datos.detalle !== PD ? datos.detalle : datos.tipo) + ' · ' + (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '.' +
+        (r.corridos ? ' Por su fecha, quedó en su lugar y ' + r.corridos + ' movimiento(s) cambiaron de número.' : ''),
+        r.soportes && r.soportes.length ? 'Soportes: ' + r.soportes.join(' · ') : 'Sin soporte adjunto.');
       actualizarGlobo();
     } catch (err) {
       if (!editando && (err instanceof TypeError || !navigator.onLine) && archivos.length === estado.archivos.length) {
         try {
           await cola.poner({ idCliente: datos.idCliente, datos: datos, archivos: archivos, cuando: Date.now() });
-          pintarCola();
-          $('form-nuevo').hidden = true; $('resultado').hidden = false;
-          $('resultado-texto').textContent = 'Sin internet: quedó guardado en este celular (' + (datos.detalle || datos.tipo) + ' · ' +
-            (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '). Se envía solo apenas vuelva la conexión; arriba ves cuántos faltan por enviar.';
-          $('resultado-soporte').textContent = archivos.length ? archivos.length + ' soporte(s) esperando con él.' : '';
+          pedirEnvioEnSegundoPlano();
+          pintarSync();
+          mostrarResultado('📱 Guardado en el celular', 'Sin internet: quedó guardado en este celular (' + (datos.detalle !== PD ? datos.detalle : datos.tipo) + ' · ' +
+            (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '). Se envía solo apenas vuelva la conexión, aunque cierres la app. Arriba ves cuántos faltan por subir.',
+            archivos.length ? archivos.length + ' soporte(s) esperando con él.' : '');
           return;
         } catch (e2) { /* sin espacio en el celular: se muestra el error normal */ }
       }
@@ -254,14 +333,91 @@
       ocupado(false); $('boton-guardar').disabled = false;
     }
   });
+  function mostrarResultado(titulo, texto, sub) {
+    $('form-nuevo').hidden = true; $('resultado').hidden = false; visor.cerrar();
+    $('resultado-titulo').textContent = titulo; $('resultado-texto').textContent = texto; $('resultado-soporte').textContent = sub || '';
+    window.scrollTo(0, 0);
+  }
   $('otro').addEventListener('click', () => { $('resultado').hidden = true; $('form-nuevo').hidden = false; limpiarFormulario(); window.scrollTo(0, 0); });
+
+  /* ---------------- editar un movimiento (se abre desde Por definir, Movimientos o Resumen) ---------------- */
+  function ponerEnLista(sel, valor) {
+    const s = $(sel); const v = valor == null ? '' : String(valor);
+    if (v && ![...s.options].some(o => o.value === v)) { const o = document.createElement('option'); o.value = o.textContent = v; s.appendChild(o); }
+    s.value = v || PD;
+  }
+  async function abrirEdicion(id) {
+    try {
+      ocupado(true, 'Abriendo el movimiento…');
+      const m = (await api('obtener', { id: id })).mov;
+      limpiarFormulario();
+      estado.editando = m;
+      $('resultado').hidden = true; $('form-nuevo').hidden = false;
+      $('edicion-id').textContent = id3(m.id);
+      $('modo-edicion').hidden = false;
+      $('fecha').value = m.fecha;
+      elegirSegmento('seg-movimiento', 'movimiento', m.movimiento || PD);
+      ponerEnLista('tipo', m.tipo); llenarDetalles(m.detalle);
+      $('valor').value = m.valor === '' || m.valor == null ? '' : String(m.valor);
+      elegirSegmento('seg-moneda', 'moneda', m.moneda || 'COP');
+      ponerEnLista('cuenta', m.cuenta); ponerEnLista('estado', m.estado); ponerEnLista('apartamento', m.apartamento);
+      ['tipo', 'detalle', 'cuenta', 'estado', 'apartamento'].forEach(x => marcarPD($(x)));
+      $('notas').value = m.notas || '';
+      if (m.porConfirmar) { $('aviso').textContent = 'Este lo leyó la IA. Revisa cada campo; al guardar queda confirmado.'; $('aviso').hidden = false; }
+      leerValor();
+      pintarExistentes();
+      pintarAdjuntos();
+      $('boton-guardar').textContent = m.porConfirmar ? 'Confirmar y guardar' : 'Guardar cambios';
+      mostrar('nuevo');
+      if (m.soportes.length && pantallaAncha()) verSoporte(m.id, 0, m.soportes[0]);
+    } catch (e) { alert(textoError(e)); }
+    finally { ocupado(false); }
+  }
+  $('cancelar-edicion').addEventListener('click', () => { limpiarFormulario(); window.scrollTo(0, 0); });
+
+  function pintarExistentes() {
+    const m = estado.editando, se = $('soportes-existentes');
+    if (!m) { se.hidden = true; return; }
+    se.innerHTML = m.soportes.length ? '<b>Soportes guardados (' + m.soportes.length + ' de 2):</b>' : '<b>Sin soportes todavía.</b>';
+    m.soportes.forEach((s, k) => {
+      const d = document.createElement('div'); d.className = 'sop-fila';
+      const v = document.createElement('button'); v.type = 'button'; v.className = 'enlace-azul'; v.textContent = '📎 ' + s.nombre;
+      v.addEventListener('click', () => verSoporte(m.id, k, s));
+      const q = document.createElement('button'); q.type = 'button'; q.className = 'enlace'; q.textContent = 'Quitar';
+      q.addEventListener('click', () => quitarSoporte(m, k, s));
+      d.appendChild(v); d.appendChild(q); se.appendChild(d);
+    });
+    se.hidden = false;
+  }
+  async function quitarSoporte(m, k, s) {
+    if (!confirm('¿Quitar el soporte "' + s.nombre + '"?\n\nEl archivo no se borra: queda en la carpeta Soportes › Quitados. ' +
+                 'Si era el equivocado, después agrega el correcto aquí mismo.')) return;
+    try {
+      ocupado(true, 'Quitando el soporte…');
+      const r = await api('quitarSoporte', { id: m.id, n: k });
+      m.soportes = r.soportes; visor.cerrar(); pintarExistentes(); pintarAdjuntos();
+    } catch (e) { alert(textoError(e)); }
+    finally { ocupado(false); }
+  }
 
   /* ---------------- por definir ---------------- */
   async function actualizarGlobo() {
     try { const r = await api('pendientes'); pintarGlobo(r.filas.length); return r.filas; } catch (e) { return null; }
   }
   function pintarGlobo(n) { $('cuenta-pendientes').textContent = n; $('cuenta-pendientes').hidden = !n; }
-
+  function tarjetaMov(f, conFaltas) {
+    const t = document.createElement('div'); t.className = 'tarjeta reciente tocable' + (conFaltas ? ' pendiente' : '');
+    t.addEventListener('click', () => abrirEdicion(f.id));
+    t.innerHTML = '<div class="linea1"><span>' + id3(f.id) + ' · ' + esc(f.detalle !== PD ? f.detalle : f.tipo) + '</span>' +
+      '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor || 0) + '</span></div>' +
+      '<div class="pequeno">' + fechaCorta(f.fecha) + ' · ' + esc(f.tipo) + ' · ' + esc(f.cuenta) +
+      (f.apartamento && f.apartamento !== 'General' && f.apartamento !== PD ? ' · Apto ' + esc(f.apartamento) : '') +
+      ' · ' + f.soportes + ' soporte' + (f.soportes === 1 ? '' : 's') + '</div>' +
+      (conFaltas && f.faltan && f.faltan.length ? '<div class="faltas">' + f.faltan.map(x => '<span class="falta">Falta ' + esc(x) + '</span>').join('') + '</div>' : '') +
+      (f.porConfirmar ? '<span class="leido">Leído automáticamente: revisa</span>' : '') +
+      '<div class="ver">Toca para ver y editar ›</div>';
+    return t;
+  }
   async function cargarPendientes() {
     mostrarError('error-pendientes', '');
     if (!localStorage.getItem(LS.pin)) { mostrarError('error-pendientes', 'Primero escribe el PIN en Ajustes.'); return; }
@@ -269,62 +425,15 @@
     try {
       const r = await api('pendientes');
       pintarGlobo(r.filas.length);
-      pintarPendientes(r.filas);
-    } catch (e) {
-      mostrarError('error-pendientes', textoError(e));
-    } finally { $('cargando-pendientes').hidden = true; }
+      const cont = $('lista-pendientes'); cont.innerHTML = '';
+      r.filas.forEach(f => cont.appendChild(tarjetaMov(f, true)));
+      $('sin-pendientes').hidden = r.filas.length > 0;
+    } catch (e) { mostrarError('error-pendientes', textoError(e)); }
+    finally { $('cargando-pendientes').hidden = true; }
   }
-  function pintarPendientes(filas) {
-    const cont = $('lista-pendientes'); cont.innerHTML = '';
-    $('sin-pendientes').hidden = filas.length > 0;
-    const L = estado.listas || { cuenta: ['Por definir'], apartamento: ['Por definir'] };
-    filas.forEach(f => {
-      const t = document.createElement('div'); t.className = 'tarjeta pendiente tocable';
-      t.addEventListener('click', ev => { if (!ev.target.closest('select, button, a, label')) abrirEdicion(f.id); });
-      const fecha = f.fecha ? f.fecha.split('-').reverse().join('/') : '';
-      t.innerHTML =
-        '<div class="linea1"><span>' + String(f.id).padStart(3, '0') + ' · ' + esc(f.detalle || f.tipo) + '</span>' +
-        '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor) + '</span></div>' +
-        '<div class="pequeno">' + fecha + ' · ' + esc(f.tipo) + ' · ' + esc(f.movimiento) +
-        (f.soporte ? ' · <a href="' + esc(f.soporte) + '" target="_blank" rel="noopener">ver soporte</a>' : '') + '</div>' +
-        (f.faltaCuenta ? '<span class="falta">Falta la cuenta</span>' : '') + (f.faltaApto ? '<span class="falta">Falta el apartamento</span>' : '') +
-        (f.porConfirmar ? '<span class="leido">Leído automáticamente: revisa</span><div class="notas-leido">' + esc(f.notas) + '</div>' : '') +
-        '<div class="ver">Toca aquí para ver y editar todo ›</div>';
-      const acc = document.createElement('div'); acc.className = 'acciones';
-      const sels = {};
-      [['cuenta', 'Cuenta', f.cuenta], ['apartamento', 'Apartamento', f.apartamento]].forEach(([k, et, val]) => {
-        const lab = document.createElement('label'); lab.textContent = et; lab.style.flex = '1';
-        const s = document.createElement('select');
-        (L[k] || []).forEach(o => { const op = document.createElement('option'); op.value = op.textContent = o; s.appendChild(op); });
-        s.value = val; lab.appendChild(s); acc.appendChild(lab); sels[k] = s;
-      });
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'principal'; b.textContent = f.porConfirmar ? 'Confirmar' : 'Guardar';
-      b.addEventListener('click', async () => {
-        const cambios = {};
-        if (sels.cuenta.value !== f.cuenta) cambios.cuenta = sels.cuenta.value;
-        if (sels.apartamento.value !== f.apartamento) cambios.apartamento = sels.apartamento.value;
-        if (f.porConfirmar) cambios.confirmar = true;   // al guardar, la lectura automática queda confirmada
-        if (!Object.keys(cambios).length) return;
-        b.disabled = true; b.textContent = '…';
-        try {
-          await api('completar', { id: f.id, cambios: cambios });
-          if (cambios.confirmar) f.porConfirmar = false;
-          const sigue = (cambios.cuenta || f.cuenta) === 'Por definir' || (cambios.apartamento || f.apartamento) === 'Por definir';
-          if (sigue) { f.cuenta = sels.cuenta.value; f.apartamento = sels.apartamento.value; b.textContent = '✔'; setTimeout(() => { b.textContent = 'Guardar'; b.disabled = false; }, 1200); }
-          else { t.remove(); const n = cont.children.length; pintarGlobo(n); $('sin-pendientes').hidden = n > 0; }
-        } catch (e) { b.disabled = false; b.textContent = 'Guardar'; alert(textoError(e)); }
-      });
-      acc.appendChild(b); t.appendChild(acc); cont.appendChild(t);
-    });
-  }
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 
-  /* ---------------- recientes: agregar soporte a un movimiento existente ---------------- */
-  let paraSoporte = null, todos = null, cuantosVer = 40;
-  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-  function nombreMes(m) { const p = String(m).split('-'); return MESES[Number(p[1]) - 1] + ' ' + p[0]; }
-  function fechaCorta(iso) { return iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : ''; }
-  function sinTildes(s) { return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  /* ---------------- movimientos: buscar y filtrar ---------------- */
+  let todos = null, cuantosVer = 40;
   function opciones(id, primera, valores, texto) {
     const s = $(id), antes = s.value; s.innerHTML = '';
     [['', primera]].concat(valores.map(v => [v, texto ? texto(v) : v])).forEach(([v, t]) => {
@@ -332,8 +441,7 @@
     if (valores.includes(antes)) s.value = antes;
   }
   const distintos = (fs, k) => [...new Set(fs.map(k).filter(Boolean))];
-
-  async function cargarRecientes() {
+  async function cargarMovimientos() {
     mostrarError('error-recientes', '');
     if (!localStorage.getItem(LS.pin)) { mostrarError('error-recientes', 'Primero escribe el PIN en Ajustes.'); return; }
     $('cargando-recientes').hidden = false;
@@ -342,10 +450,6 @@
       opciones('f-mes', 'Todos los meses', distintos(todos, f => (f.fecha || '').slice(0, 7)).sort().reverse(), nombreMes);
       opciones('f-tipo', 'Todos los tipos', distintos(todos, f => f.tipo).sort());
       opciones('f-cuenta', 'Todas las cuentas', distintos(todos, f => f.cuenta).sort());
-      if (estado.mesPedido) {   // viene de "Mes por mes" en Resumen
-        ['f-texto', 'f-tipo', 'f-cuenta', 'f-mov'].forEach(id => { $(id).value = ''; });
-        $('f-mes').value = estado.mesPedido; estado.mesPedido = null;
-      }
       cuantosVer = 40; pintarLista();
     } catch (e) { mostrarError('error-recientes', textoError(e)); }
     finally { $('cargando-recientes').hidden = true; }
@@ -355,193 +459,90 @@
           cta = $('f-cuenta').value, mov = $('f-mov').value;
     return (todos || []).filter(f => (!mes || (f.fecha || '').startsWith(mes)) && (!tipo || f.tipo === tipo) &&
       (!cta || f.cuenta === cta) && (mov ? f.movimiento === mov : f.movimiento !== 'Control') &&
-      (!tx || sinTildes([String(f.id).padStart(3, '0'), f.detalle, f.tipo, f.cuenta, f.apartamento, fechaCorta(f.fecha), f.valor, f.estado].join(' ')).includes(tx)));
+      (!tx || sinTildes([id3(f.id), f.detalle, f.tipo, f.cuenta, f.apartamento, fechaCorta(f.fecha), f.valor, f.estado, f.notas].join(' ')).includes(tx)));
   }
   function pintarLista() {
     const fs = filtrados(), cont = $('lista-recientes'); cont.innerHTML = '';
     let ent = 0, sal = 0, usd = 0;
     fs.forEach(f => {
       if (f.movimiento === 'Control') return;
-      if (f.moneda === 'USD') { usd++; return; }
-      if (f.movimiento === 'Entrada') ent += Number(f.valor) || 0; else sal += Number(f.valor) || 0;
+      if (f.moneda === 'USD') { usd++; }
+      const v = Number(f.valorCop) || 0;
+      if (f.movimiento === 'Entrada') ent += v; else if (f.movimiento === 'Salida') sal += v;
     });
     $('f-totales').innerHTML = '<b>' + fs.length + '</b> movimiento' + (fs.length === 1 ? '' : 's') +
       (ent ? ' · Entró <b class="ok">' + pesos(ent) + '</b>' : '') + (sal ? ' · Salió <b class="mal">' + pesos(sal) + '</b>' : '') +
-      (usd ? ' · ' + usd + ' en dólares (no sumados)' : '');
-    fs.slice(0, cuantosVer).forEach(f => cont.appendChild(tarjetaMov(f)));
+      (usd ? ' · ' + usd + ' en dólares (sumados en pesos)' : '') +
+      (estado.ultimaCarga ? '<br><span class="pequeno">Datos traídos a las ' + hora(estado.ultimaCarga) + '</span>' : '');
+    fs.slice(0, cuantosVer).forEach(f => cont.appendChild(tarjetaMov(f, false)));
     $('mas-recientes').hidden = fs.length <= cuantosVer;
     $('sin-resultados').hidden = fs.length > 0;
   }
   ['f-texto', 'f-mes', 'f-tipo', 'f-cuenta', 'f-mov'].forEach(id => $(id).addEventListener(id === 'f-texto' ? 'input' : 'change', () => { cuantosVer = 40; pintarLista(); }));
   $('mas-recientes').addEventListener('click', () => { cuantosVer += 40; pintarLista(); });
 
-  function tarjetaMov(f) {
-    const t = document.createElement('div'); t.className = 'tarjeta reciente tocable';
-    t.addEventListener('click', ev => { if (!ev.target.closest('button, a')) abrirEdicion(f.id); });
-    t.innerHTML = '<div class="linea1"><span>' + String(f.id).padStart(3, '0') + ' · ' + esc(f.detalle || f.tipo) + '</span>' +
-      '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor || 0) + '</span></div>' +
-      '<div class="pequeno">' + fechaCorta(f.fecha) + ' · ' + esc(f.tipo) + ' · ' + esc(f.cuenta) +
-      (f.apartamento && f.apartamento !== 'General' ? ' · Apto ' + esc(f.apartamento) : '') + '</div>' +
-      (f.porConfirmar ? '<span class="leido">Leído automáticamente: revisa en Por definir</span>' : '');
-    const acc = document.createElement('div'); acc.className = 'acciones';
-    const n = document.createElement('span'); n.className = 'pequeno'; n.textContent = f.soportes + ' de 3 soportes';
-    const botones = document.createElement('div'); botones.className = 'botones';
-    if (f.movimiento !== 'Control') {
-      const rp = document.createElement('button'); rp.type = 'button'; rp.className = 'secundario'; rp.textContent = '↻ Repetir';
-      rp.addEventListener('click', () => repetir(f)); botones.appendChild(rp);
-    }
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'secundario'; b.textContent = '+ Soporte';
-    b.disabled = f.soportes >= 3;
-    b.addEventListener('click', () => { paraSoporte = { f: f, n: n, b: b }; $('archivo-extra').click(); });
-    botones.appendChild(b); acc.appendChild(n); acc.appendChild(botones); t.appendChild(acc);
-    return t;
-  }
-  $('archivo-extra').addEventListener('change', async e => {
-    const file = e.target.files[0]; e.target.value = '';
-    if (!file || !paraSoporte) return;
-    const { f, n, b } = paraSoporte;
-    try {
-      ocupado(true, 'Subiendo el soporte…');
-      const p = await prepararArchivo(file);
-      const r = await api('agregarSoporte', { id: f.id, archivo: { nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) } });
-      f.soportes = r.soportes.length; n.textContent = f.soportes + ' de 3 soportes ✔'; b.disabled = f.soportes >= 3;
-    } catch (err) { alert(textoError(err)); }
-    finally { ocupado(false); }
-  });
-
-  /* ---------------- editar un movimiento completo ---------------- */
-  function ponerEnLista(sel, valor) {
-    const s = $(sel); const v = valor == null ? '' : String(valor);
-    if (v && ![...s.options].some(o => o.value === v)) { const o = document.createElement('option'); o.value = o.textContent = v; s.appendChild(o); }
-    s.value = v;
-  }
-  async function abrirEdicion(id) {
-    try {
-      ocupado(true, 'Abriendo el movimiento…');
-      const r = await api('obtener', { id: id });
-      const m = r.mov;
-      limpiarFormulario();
-      estado.editando = m;
-      $('resultado').hidden = true; $('form-nuevo').hidden = false;
-      $('edicion-id').textContent = String(m.id).padStart(3, '0');
-      $('modo-edicion').hidden = false;
-      $('fecha').value = m.fecha;
-      elegirSegmento('seg-movimiento', 'movimiento', m.movimiento || 'Salida');
-      ponerEnLista('tipo', m.tipo); actualizarDetalles();
-      $('detalle').value = m.detalle || ''; mostrarSugerido();
-      $('valor').value = m.valor === '' || m.valor == null ? '' : String(m.valor);
-      elegirSegmento('seg-moneda', 'moneda', m.moneda || 'COP'); leerValor();
-      ponerEnLista('cuenta', m.cuenta); ponerEnLista('estado', m.estado || 'Pagado');
-      ponerEnLista('casa', m.casa); ponerEnLista('apartamento', m.apartamento);
-      $('notas').value = m.notas || '';
-      pintarExistentes();
-      pintarAdjuntos();
-      $('repetir').hidden = m.movimiento === 'Control';
-      $('boton-guardar').textContent = m.porConfirmar ? 'Confirmar y guardar' : 'Guardar cambios';
-      mostrar('nuevo');
-      if (m.soportes.length && pantallaAncha()) verSoporte(m.id, 0, m.soportes[0]);
-    } catch (e) { alert(textoError(e)); }
-    finally { ocupado(false); }
-  }
-  $('cancelar-edicion').addEventListener('click', () => { limpiarFormulario(); window.scrollTo(0, 0); });
-
-  /* ---------------- resumen (hojas Bancos y Tasas) ---------------- */
-  async function cargarResumen() {
+  /* ---------------- resumen: por mes (por defecto el actual) y el año actual ---------------- */
+  $('r-mes').addEventListener('change', () => cargarResumen($('r-mes').value));
+  async function cargarResumen(mes) {
     mostrarError('error-resumen', '');
     if (!localStorage.getItem(LS.pin)) { mostrarError('error-resumen', 'Primero escribe el PIN en Ajustes.'); return; }
     $('cargando-resumen').hidden = false;
     try {
-      const [r, l] = await Promise.all([api('resumen'), api('lista')]);
-      estado.resumen = r; todos = l.filas;
+      const r = await api('resumen', mes ? { mes: mes } : {});
+      estado.resumen = r;
+      const sel = $('r-mes'); sel.innerHTML = '';
+      r.anio.meses.slice().reverse().forEach(m => { const o = document.createElement('option'); o.value = m.clave; o.textContent = m.nombre; sel.appendChild(o); });
+      if (![...sel.options].some(o => o.value === r.mes.clave)) { const o = document.createElement('option'); o.value = r.mes.clave; o.textContent = r.mes.nombre; sel.appendChild(o); }
+      sel.value = r.mes.clave;
       const c = $('contenido-resumen'); c.innerHTML = '';
       const tarjeta = (html, clase) => { const d = document.createElement('div'); d.className = 'tarjeta resumen ' + (clase || ''); d.innerHTML = html; c.appendChild(d); return d; };
-      const fila = (et, num, cl) => '<span class="et">' + esc(et) + '</span><span class="num ' + (cl || '') + '">' + esc(num || '-') + '</span>';
-      const boton = (texto, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'secundario'; b.textContent = texto; b.addEventListener('click', fn); return b; };
-
-      // Pagos que se repiten cada mes y todavía no están este mes
-      const faltan = pagosQueFaltan(todos);
-      const tf = tarjeta('<h2>Pagos de cada mes · ' + nombreMes(hoy().slice(0, 7)) + '</h2>' + (faltan.length
-        ? '<p class="pequeno">Se pagaron en los meses pasados y todavía no están registrados este mes. "Registrar" lo copia con la fecha de hoy.</p>'
-        : '<p class="pequeno">✔ Ya están registrados todos los pagos que se repiten cada mes.</p>'));
-      faltan.forEach(f => {
-        const d = document.createElement('div'); d.className = 'fijo';
-        d.innerHTML = '<span>' + esc(f.detalle || f.tipo) + (f.apartamento && !/General|Por definir/.test(f.apartamento) ? ' · Apto ' + esc(f.apartamento) : '') +
-          '<br><span class="pequeno">la última vez: ' + pesos(f.valor || 0) + ' el ' + fechaCorta(f.fecha) + '</span></span>';
-        d.appendChild(boton('Registrar', () => repetir(f))); tf.appendChild(d);
-      });
+      const fila = (et, num, cl) => '<span class="et">' + esc(et) + '</span><span class="num ' + (cl || '') + '">' + esc(num) + '</span>';
+      const p = n => n ? pesos(Math.round(n)) : '-';
+      const m = r.mes;
+      const cuentas = Object.keys(m.porCuenta).filter(k => m.porCuenta[k].entro || m.porCuenta[k].salio);
+      const t = tarjeta('<h2>' + esc(m.nombre[0].toUpperCase() + m.nombre.slice(1)) + '</h2><div class="cifras">' +
+        fila('Entró', p(m.entro), 'ok') + fila('Salió', p(m.salio), 'mal') + fila('Neto', (m.entro - m.salio < 0 ? '-' : '') + p(Math.abs(m.entro - m.salio))) +
+        fila('Movimientos', String(m.cantidad)) + '</div>' +
+        (cuentas.length ? '<div class="meses" style="margin-top:10px"><div class="mes-fila cab"><span>Cuenta</span><span class="num">Entró</span><span class="num">Salió</span><span class="num">Neto</span></div>' +
+          cuentas.map(k => { const x = m.porCuenta[k]; return '<div class="mes-fila" data-cuenta="' + esc(k) + '"><span>' + esc(k) + ' ›</span><span class="num ok">' + p(x.entro) + '</span><span class="num mal">' + p(x.salio) + '</span><span class="num">' + ((x.entro - x.salio) < 0 ? '-' : '') + p(Math.abs(x.entro - x.salio)) + '</span></div>'; }).join('') + '</div>' : '') +
+        '<p class="pequeno">Toca una cuenta para ver sus movimientos de este mes.</p>');
+      t.querySelectorAll('[data-cuenta]').forEach(d => d.addEventListener('click', () => verEnMovimientos(m.clave, d.dataset.cuenta)));
 
       r.bancos.forEach(b => {
         const esTotal = /total/i.test(b.banco);
         const dif = String(b.diferencia || '').trim();
-        const d = tarjeta('<h2>' + esc(b.banco) + '</h2><div class="grande">' + esc(b.actual) + '</div><div class="pequeno">saldo según tus registros</div>' +
-          '<div class="cifras">' + fila('Saldo inicial', b.inicial) + fila('Entradas', b.entradas, 'ok') + fila('Salidas', b.salidas, 'mal') +
-          (esTotal ? '' : fila('Último saldo del banco' + (b.fechaSaldoBanco ? ' (' + b.fechaSaldoBanco + ')' : ''), b.saldoBanco) +
+        const d = tarjeta('<h2>' + esc(b.banco) + '</h2><div class="grande">' + esc(b.actual) + '</div><div class="pequeno">saldo según tus registros (hoy)</div>' +
+          '<div class="cifras">' + fila('Saldo inicial', b.inicial || '-') + fila('Entradas', b.entradas || '-', 'ok') + fila('Salidas', b.salidas || '-', 'mal') +
+          (esTotal ? '' : fila('Último saldo del banco' + (b.fechaSaldoBanco ? ' (' + b.fechaSaldoBanco + ')' : ''), b.saldoBanco || '-') +
             fila('Diferencia con el banco', dif || '-', dif && !/^\$?\s*-?0([.,]0+)?$|^-$/.test(dif) ? 'mal' : 'ok')) + '</div>',
           'banco-' + (b.banco || '').split(' ')[0]);
-        if (!esTotal) d.appendChild(boton('Anotar el saldo de hoy', () => anotarSaldo(b.banco)));
+        if (!esTotal) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'secundario'; bt.textContent = 'Anotar el saldo de hoy'; bt.addEventListener('click', () => anotarSaldo(b.banco)); d.appendChild(bt); }
       });
-      if (r.mes) tarjeta('<h2>Este mes · ' + esc(r.mes.nombre) + '</h2><div class="cifras">' + fila('Entró', r.mes.total[0], 'ok') +
-        fila('Salió', r.mes.total[1], 'mal') + fila('Neto', r.mes.total[2]) + '</div>');
-      if (r.meses && r.meses.length) {
-        const tm = tarjeta('<h2>Mes por mes</h2><p class="pequeno">Toca un mes para ver sus movimientos.</p><div class="meses">' +
-          '<div class="mes-fila cab"><span></span><span class="num">Entró</span><span class="num">Salió</span><span class="num">Neto</span></div></div>');
-        const cont = tm.querySelector('.meses');
-        r.meses.forEach(m => {
-          const d = document.createElement('div'); d.className = 'mes-fila';
-          d.innerHTML = '<span>' + esc(m.nombre) + ' ›</span><span class="num ok">' + esc(m.total[0]) + '</span><span class="num mal">' +
-            esc(m.total[1]) + '</span><span class="num">' + esc(m.total[2]) + '</span>';
-          d.addEventListener('click', () => { estado.mesPedido = m.clave; mostrar('recientes'); });
-          cont.appendChild(d);
-        });
-      }
-      tarjeta('<h2>Por definir</h2><div class="cifras">' + fila('Movimientos sin cuenta', r.porDefinir.cantidad) +
-        fila('Plata que entró sin cuenta', r.porDefinir.entradas, 'ok') + fila('Plata que salió sin cuenta', r.porDefinir.salidas, 'mal') +
-        fila('Pendientes de revisar', String(r.pendientes)) + '</div>');
-      tarjeta('<h2>Dólar</h2><div class="cifras">' + fila('Promedio del ' + r.dolar.fecha, '$' + r.dolar.promedio) +
-        fila('Fuentes', r.dolar.fuentes) + '</div>');
+
+      const a = r.anio;
+      const ta = tarjeta('<h2>Año ' + esc(a.anio) + '</h2><div class="cifras">' + fila('Entró', p(a.entro), 'ok') + fila('Salió', p(a.salio), 'mal') +
+        fila('Neto', (a.entro - a.salio < 0 ? '-' : '') + p(Math.abs(a.entro - a.salio))) + '</div>' +
+        '<div class="meses" style="margin-top:10px"><div class="mes-fila cab"><span>Mes</span><span class="num">Entró</span><span class="num">Salió</span><span class="num">Neto</span></div>' +
+        a.meses.slice().reverse().map(x => '<div class="mes-fila' + (x.clave === m.clave ? ' elegido' : '') + '" data-mes="' + x.clave + '"><span>' + esc(x.nombre.split(' ')[0]) + ' ›</span><span class="num ok">' + p(x.entro) + '</span><span class="num mal">' + p(x.salio) + '</span><span class="num">' + ((x.entro - x.salio) < 0 ? '-' : '') + p(Math.abs(x.entro - x.salio)) + '</span></div>').join('') +
+        '</div><p class="pequeno">Toca un mes para verlo arriba.</p>');
+      ta.querySelectorAll('[data-mes]').forEach(d => d.addEventListener('click', () => { cargarResumen(d.dataset.mes); }));
+
+      const pd = tarjeta('<h2>Por definir</h2><div class="cifras">' + fila('Movimientos con algo por definir o por revisar', String(r.pendientes)) + '</div>');
+      if (r.pendientes) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'secundario'; bt.textContent = 'Ver cuáles'; bt.addEventListener('click', () => mostrar('pendientes')); pd.appendChild(bt); }
+      tarjeta('<h2>Dólar</h2><div class="cifras">' + fila('Promedio del ' + r.dolar.fecha, '$' + r.dolar.promedio) + fila('Fuentes', r.dolar.fuentes) + '</div>');
     } catch (e) { mostrarError('error-resumen', textoError(e)); }
     finally { $('cargando-resumen').hidden = true; }
   }
-
-  /** Salidas que aparecen en al menos 2 de los 3 meses anteriores (mismo tipo, detalle y apartamento) y no están este mes. */
-  function pagosQueFaltan(filas) {
-    const mesAct = hoy().slice(0, 7);
-    const atras = n => { const d = new Date(Number(mesAct.slice(0, 4)), Number(mesAct.slice(5, 7)) - 1 - n, 1);
-      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
-    const previos = [atras(1), atras(2), atras(3)];
-    const clave = f => [f.tipo, sinTildes(f.detalle).trim(), f.apartamento].join('|');
-    const vistos = new Map(), esteMes = new Set();
-    filas.forEach(f => {
-      if (f.movimiento !== 'Salida' || !f.fecha) return;
-      const m = f.fecha.slice(0, 7), k = clave(f);
-      if (m === mesAct) { esteMes.add(k); return; }
-      if (!previos.includes(m)) return;
-      const e = vistos.get(k) || { meses: new Set(), ultimo: null };
-      e.meses.add(m); if (!e.ultimo || f.fecha > e.ultimo.fecha) e.ultimo = f;
-      vistos.set(k, e);
-    });
-    return [...vistos.entries()].filter(([k, e]) => e.meses.size >= 2 && !esteMes.has(k)).map(([, e]) => e.ultimo)
-      .sort((x, y) => String(x.detalle || x.tipo).localeCompare(String(y.detalle || y.tipo)));
-  }
-
-  /* ---------------- repetir, saldo rápido, ayudas del valor ---------------- */
-  /** Llena Registro con una copia de un movimiento (sin soportes, fecha de hoy) para guardarlo como nuevo. */
-  function repetir(m) {
-    limpiarFormulario();
-    $('resultado').hidden = true; $('form-nuevo').hidden = false;
-    mostrar('nuevo');
-    elegirSegmento('seg-movimiento', 'movimiento', m.movimiento || 'Salida');
-    ponerEnLista('tipo', m.tipo); actualizarDetalles();
-    $('detalle').value = m.detalle || '';
-    $('valor').value = m.valor === '' || m.valor == null ? '' : String(m.valor);
-    elegirSegmento('seg-moneda', 'moneda', m.moneda || 'COP');
-    ponerEnLista('cuenta', m.cuenta || 'Por definir'); ponerEnLista('estado', 'Pagado');
-    if (m.casa) ponerEnLista('casa', m.casa);
-    ponerEnLista('apartamento', m.apartamento || 'Por definir');
-    mostrarSugerido(); leerValor();
-    $('aviso-repetir').textContent = '↻ Copia del movimiento ' + String(m.id).padStart(3, '0') + ' (' + fechaCorta(m.fecha) +
-      '). Revisa la fecha y el valor, adjunta el recibo nuevo y guarda: queda como un movimiento nuevo.';
-    $('aviso-repetir').hidden = false;
+  function verEnMovimientos(mes, cuenta) {
+    mostrar('recientes');
+    const aplicar = () => {
+      ['f-texto', 'f-tipo', 'f-mov'].forEach(id => { $(id).value = ''; });
+      if ([...$('f-mes').options].some(o => o.value === mes)) $('f-mes').value = mes;
+      if ([...$('f-cuenta').options].some(o => o.value === cuenta)) $('f-cuenta').value = cuenta;
+      pintarLista();
+    };
+    const esperar = setInterval(() => { if (todos && $('cargando-recientes').hidden) { clearInterval(esperar); aplicar(); } }, 200);
+    setTimeout(() => clearInterval(esperar), 15000);
   }
   /** Registro listo para anotar el saldo que muestra la app del banco hoy. */
   function anotarSaldo(banco) {
@@ -549,34 +550,14 @@
     $('resultado').hidden = true; $('form-nuevo').hidden = false;
     mostrar('nuevo');
     elegirSegmento('seg-movimiento', 'movimiento', 'Control');
-    if (estado.listas && estado.listas.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; actualizarDetalles(); }
-    ponerEnLista('cuenta', banco); $('detalle').value = banco;
-    $('aviso-repetir').textContent = 'Escribe el saldo que ves hoy en la app de ' + banco + '. Abajo te digo si cuadra con tus registros.';
-    $('aviso-repetir').hidden = false;
+    if (estado.listas && estado.listas.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; llenarDetalles(); }
+    if (estado.listas && estado.listas.estado.includes('Control')) $('estado').value = 'Control';
+    ponerEnLista('cuenta', banco);
+    if ([...$('detalle').options].some(o => o.value === banco)) $('detalle').value = banco;
+    ['tipo', 'detalle', 'cuenta', 'estado'].forEach(x => marcarPD($(x)));
+    $('aviso').textContent = 'Escribe el saldo que ves hoy en la app de ' + banco + '. Abajo te digo si cuadra con tus registros.';
+    $('aviso').hidden = false;
     pintarAyudaValor(); $('valor').focus();
-  }
-  $('repetir').addEventListener('click', () => { if (estado.editando) repetir(estado.editando); });
-  $('cuenta').addEventListener('change', pintarAyudaValor);
-
-  /** Debajo del valor: en USD, cuánto es en pesos; en "Saldo del banco", si cuadra con lo registrado. */
-  function pintarAyudaValor() {
-    const p = $('valor-extra'); let t = '';
-    const n = aNumero($('valor').value), L = estado.listas;
-    if (estado.moneda === 'USD' && L && L.dolar && L.dolar.promedio) {
-      t = (n > 0 ? '≈ ' + pesos(Math.round(n * L.dolar.promedio)) + ' en pesos, con el ' : 'En pesos se calcula con el ') +
-          'dólar del ' + fechaCorta(L.dolar.fecha) + ' (' + pesos(L.dolar.promedio) + ').';
-    } else if (estado.movimiento === 'Control') {
-      if (!estado.resumen) { if (localStorage.getItem(LS.pin)) api('resumen').then(r => { estado.resumen = r; pintarAyudaValor(); }).catch(() => {}); }
-      else {
-        const b = estado.resumen.bancos.find(x => x.banco === $('cuenta').value);
-        if (b) {
-          const reg = aNumero(b.actual) || 0;
-          t = 'Según tus registros, ' + b.banco + ' debería tener ' + pesos(reg) + '.';
-          if (n > 0) t += Math.round(n - reg) === 0 ? ' ✔ Cuadra.' : ' Diferencia: ' + pesos(n - reg) + ' (revisa si falta registrar algo).';
-        }
-      }
-    }
-    p.textContent = t; p.hidden = !t;
   }
 
   /* ---------------- visor de soportes (en el celular a pantalla completa; en el PC al lado del formulario) ---------------- */
@@ -633,30 +614,6 @@
       await verBlob(deBase64(r.base64, r.tipo), r.tipo, r.nombre, r.enlace);
     } catch (e) { $('visor-contenido').innerHTML = '<p class="centro">' + esc(textoError(e)) + '</p>'; }
   }
-  function pintarExistentes() {
-    const m = estado.editando, se = $('soportes-existentes');
-    if (!m) { se.hidden = true; return; }
-    se.innerHTML = m.soportes.length ? '<b>Soportes guardados (' + m.soportes.length + ' de 3):</b>' : '<b>Sin soportes todavía.</b>';
-    m.soportes.forEach((s, k) => {
-      const d = document.createElement('div'); d.className = 'sop-fila';
-      const v = document.createElement('button'); v.type = 'button'; v.className = 'enlace-azul'; v.textContent = '📎 ' + s.nombre;
-      v.addEventListener('click', () => verSoporte(m.id, k, s));
-      const q = document.createElement('button'); q.type = 'button'; q.className = 'enlace'; q.textContent = 'Quitar';
-      q.addEventListener('click', () => quitarSoporte(m, k, s));
-      d.appendChild(v); d.appendChild(q); se.appendChild(d);
-    });
-    se.hidden = false;
-  }
-  async function quitarSoporte(m, k, s) {
-    if (!confirm('¿Quitar el soporte "' + s.nombre + '"?\n\nEl archivo no se borra: queda en la carpeta Soportes › Quitados. ' +
-                 'Si era el equivocado, después agrega el correcto aquí mismo.')) return;
-    try {
-      ocupado(true, 'Quitando el soporte…');
-      const r = await api('quitarSoporte', { id: m.id, n: k });
-      m.soportes = r.soportes; visor.cerrar(); pintarExistentes(); pintarAdjuntos();
-    } catch (e) { alert(textoError(e)); }
-    finally { ocupado(false); }
-  }
 
   /* ---------------- PC: arrastrar y soltar, pegar con Ctrl+V ---------------- */
   const hayArchivos = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
@@ -681,48 +638,77 @@
       new File([f], 'pegado ' + hoy() + ' ' + (i + 1) + '.' + ((f.type || 'image/png').split('/')[1] || 'png'), { type: f.type })));
   });
 
-  /* ---------------- cola sin internet ---------------- */
-  function idNuevo() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2); }
+  /* ---------------- cola sin internet y estado de conexión ---------------- */
+  function idNuevo() { return (self.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2); }
   function abrirDB() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('cuentas-claras', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('cola', { keyPath: 'idCliente' });
+      const r = indexedDB.open('cuentas-claras', 2);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('cola')) db.createObjectStore('cola', { keyPath: 'idCliente' });
+        if (!db.objectStoreNames.contains('config')) db.createObjectStore('config');
+      };
       r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
     });
   }
-  async function enCola(modo, fn) {
+  async function enDB(store, modo, fn) {
     const db = await abrirDB();
     return new Promise((res, rej) => {
-      const tx = db.transaction('cola', modo); let q = fn(tx.objectStore('cola'));
+      const tx = db.transaction(store, modo); const q = fn(tx.objectStore(store));
       tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error);
     });
   }
   const cola = {
-    poner: x => enCola('readwrite', s => s.put(x)),
-    todos: () => enCola('readonly', s => s.getAll()),
-    quitar: k => enCola('readwrite', s => s.delete(k)),
+    poner: x => enDB('cola', 'readwrite', s => s.put(x)),
+    todos: () => enDB('cola', 'readonly', s => s.getAll()),
+    quitar: k => enDB('cola', 'readwrite', s => s.delete(k)),
   };
-  async function pintarCola() {
-    try {
-      const items = await cola.todos(), n = items.length;
-      $('cola').hidden = !n; $('cola').textContent = n + ' por enviar';
-      const err = items.find(x => x.error);
-      $('cola').title = err ? 'El servidor no lo aceptó: ' + err.error : 'Se envían solos cuando hay internet';
-    } catch (e) { /* sin IndexedDB */ }
+  const config = {
+    poner: (k, v) => enDB('config', 'readwrite', s => s.put(v, k)),
+    leer: k => enDB('config', 'readonly', s => s.get(k)),
+  };
+  /** Le pide a Chrome que envíe la cola apenas haya internet, aunque la app esté cerrada (Background Sync). */
+  function pedirEnvioEnSegundoPlano() {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then(r => r.sync && r.sync.register('cola')).catch(() => {});
   }
   let enviando = false;
   async function enviarCola() {
-    if (enviando || !navigator.onLine || !localStorage.getItem(LS.pin)) { pintarCola(); return; }
-    enviando = true;
+    if (enviando || !navigator.onLine || !localStorage.getItem(LS.pin)) { pintarSync(); return; }
+    enviando = true; pintarSync();
+    let enviados = 0;
     try {
       for (const it of await cola.todos()) {
-        try { await api('guardar', { datos: it.datos, archivos: it.archivos }); await cola.quitar(it.idCliente); }
+        try { await api('guardar', { datos: it.datos, archivos: it.archivos }); await cola.quitar(it.idCliente); enviados++; }
         catch (e) { if (e instanceof TypeError) break; it.error = textoError(e); await cola.poner(it); }
       }
+      if (enviados) await config.poner('ultimoEnvio', new Date().toISOString());
     } catch (e) { /* se intenta otra vez después */ }
-    finally { enviando = false; pintarCola(); actualizarGlobo(); }
+    finally { enviando = false; pintarSync(); if (enviados) actualizarGlobo(); }
   }
-  window.addEventListener('online', enviarCola);
+  async function pintarSync() {
+    let items = [];
+    try { items = await cola.todos(); } catch (e) { /* sin IndexedDB */ }
+    const n = items.length, enLinea = navigator.onLine;
+    const luz = $('luz');
+    luz.className = 'luz ' + (!enLinea ? 'roja' : (n || enviando || enCurso ? 'amarilla' : 'verde'));
+    $('estado-texto').textContent = !enLinea ? (n ? 'Sin internet · ' + n + ' por subir' : 'Sin internet')
+      : (enviando ? 'Subiendo ' + n + '…' : (n ? n + ' por subir' : (enCurso ? 'Cargando…' : 'Al día')));
+    let ultimo = null; try { ultimo = await config.leer('ultimoEnvio'); } catch (e) {}
+    const err = items.find(x => x.error);
+    $('detalle-sync').innerHTML =
+      '<b>Conexión:</b> ' + (enLinea ? '🟢 hay internet' : '🔴 sin internet') + '<br>' +
+      '<b>Por subir:</b> ' + (n ? n + ' movimiento(s) guardado(s) en este celular. Se envían solos al volver internet, aunque cierres la app.' : 'nada, todo está en la hoja ✔') + '<br>' +
+      (err ? '<b>Ojo:</b> el servidor no aceptó uno: ' + esc(err.error) + '<br>' : '') +
+      '<b>Último envío desde la cola:</b> ' + (ultimo ? new Date(ultimo).toLocaleString('es-CO') : '—') + '<br>' +
+      '<b>Datos traídos de la hoja:</b> ' + (estado.ultimaCarga ? 'hoy a las ' + hora(estado.ultimaCarga) : '—') +
+      '<br><span class="pequeno">Las fotos y los datos se guardan en la hoja y en Drive apenas tocas Guardar con internet; lo que ves en las pestañas se trae de la hoja cada vez que las abres.</span>';
+    $('enviar-ya').hidden = !n;
+  }
+  $('estado-sync').addEventListener('click', () => mostrar('ajustes'));
+  $('enviar-ya').addEventListener('click', enviarCola);
+  window.addEventListener('online', () => { pintarSync(); enviarCola(); });
+  window.addEventListener('offline', pintarSync);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.tipo === 'cola-enviada') { pintarSync(); actualizarGlobo(); } });
   setInterval(enviarCola, 120000);
 
   /* ---------------- ajustes ---------------- */
@@ -735,8 +721,9 @@
     $('mensaje-ajustes').textContent = 'Probando…';
     try {
       await api('probar');
+      config.poner('pin', pin).catch(() => {});   // para que el envío en segundo plano pueda usarlo
       $('mensaje-ajustes').textContent = '✔ Listo, el PIN funciona.';
-      await cargarListas(); actualizarGlobo();
+      await cargarListas(); actualizarGlobo(); enviarCola();
       setTimeout(() => mostrar('nuevo'), 700);
     } catch (err) {
       if (anterior) localStorage.setItem(LS.pin, anterior); else localStorage.removeItem(LS.pin);
@@ -746,19 +733,15 @@
   let avisoInstalar = null;
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); avisoInstalar = e; $('boton-instalar').hidden = false; });
   $('boton-instalar').addEventListener('click', async () => { if (avisoInstalar) { avisoInstalar.prompt(); avisoInstalar = null; $('boton-instalar').hidden = true; } });
-  $('version').textContent = window.CC_VERSION;
+  $('version').textContent = self.CC_VERSION;
 
-  /* ---------------- internet ---------------- */
-  function red() { $('estado-red').hidden = navigator.onLine; }
-  window.addEventListener('online', red); window.addEventListener('offline', red); red();
-
-  /* ---------------- archivo compartido (WhatsApp → Compartir → Cuentas Claras) ---------------- */
+  /* ---------------- lo que llega desde Compartir (WhatsApp): archivos y texto ---------------- */
   async function tomarCompartido() {
     if (!/[?&]compartido=1/.test(location.search) || !('caches' in window)) return;
     try {
       const c = await caches.open('cc-compartido');
       const llegaron = [];
-      for (let i = 0; i < MAX_SOPORTES; i++) {
+      for (let i = 0; i < 3; i++) {
         const r = await c.match('compartido-' + i);
         if (!r) continue;
         const blob = await r.blob();
@@ -766,7 +749,18 @@
         llegaron.push(new File([blob], nombre, { type: blob.type || r.headers.get('Content-Type') || '' }));
         await c.delete('compartido-' + i);
       }
+      const rt = await c.match('compartido-texto');
+      let texto = '';
+      if (rt) { texto = (await rt.text()).trim(); await c.delete('compartido-texto'); }
+      limpiarFormulario();
+      mostrar('nuevo');
       agregarArchivos(llegaron);
+      if (texto) { estado.textoCompartido = texto; $('notas').value = texto; }
+      if (llegaron.length || texto) {
+        $('aviso').textContent = 'Llegó desde Compartir' + (texto ? ' con texto (quedó en Notas)' : '') +
+          (llegaron.length ? '. Toca "Leer con IA" para llenar los campos, o llénalos tú.' : '.');
+        $('aviso').hidden = false;
+      }
     } catch (e) { /* sin archivo */ }
     history.replaceState(null, '', location.pathname);
   }
@@ -774,6 +768,9 @@
   /* ---------------- arranque ---------------- */
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   $('fecha').value = hoy();
+  elegirSegmento('seg-movimiento', 'movimiento', PD);
+  pintarAdjuntos(); pintarSync();
   if (!localStorage.getItem(LS.pin)) mostrar('ajustes');
+  else config.poner('pin', localStorage.getItem(LS.pin)).catch(() => {});
   cargarListas().then(() => { tomarCompartido(); if (localStorage.getItem(LS.pin)) { actualizarGlobo(); enviarCola(); } });
 })();

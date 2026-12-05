@@ -8,12 +8,15 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="iconos/icono-192.png">
   <link rel="apple-touch-icon" href="iconos/icono-192.png">
-  <link rel="stylesheet" href="estilos.css?v=1.3.1">
+  <link rel="stylesheet" href="estilos.css?v=1.4.0">
 </head>
 <body>
+  <div id="barra-carga" class="barra-carga" hidden></div>
   <header class="barra">
     <h1>Cuentas Claras</h1>
-    <span><span id="cola" class="estado-red" hidden></span> <span id="estado-red" class="estado-red" hidden>Sin internet</span></span>
+    <button type="button" id="estado-sync" class="estado-sync" title="Conexión y lo que falta por subir">
+      <span id="luz" class="luz"></span><span id="estado-texto">…</span>
+    </button>
   </header>
 
   <nav class="pestanas" role="tablist">
@@ -25,15 +28,14 @@
   </nav>
 
   <main>
-    <!-- ============ NUEVO MOVIMIENTO ============ -->
+    <!-- ============ REGISTRO (crear y editar) ============ -->
     <section id="vista-nuevo" class="vista">
       <form id="form-nuevo" novalidate>
         <div id="modo-edicion" class="edicion" hidden>
           <span>✏️ Editando el movimiento <b id="edicion-id"></b></span>
           <button type="button" id="cancelar-edicion" class="enlace">Cancelar</button>
         </div>
-        <button type="button" id="repetir" class="secundario ancho" hidden>↻ Repetir: crear uno nuevo igual, con fecha de hoy</button>
-        <p id="aviso-repetir" class="aviso" hidden></p>
+        <p id="aviso" class="aviso" hidden></p>
         <div id="soportes-existentes" class="soportes-existentes" hidden></div>
         <div class="adjunto" id="caja-adjunto">
           <label class="boton-adjunto" for="archivo">
@@ -41,15 +43,18 @@
             <span id="texto-adjunto">Foto o PDF del recibo</span>
           </label>
           <input type="file" id="archivo" accept="image/*,application/pdf" multiple hidden>
-          <p class="pequeno">Puedes poner hasta 3 (por ejemplo la factura y el comprobante de pago). Toca una miniatura para verla en grande.</p>
+          <p class="pequeno">Hasta 2 por movimiento (por ejemplo la factura y el comprobante). Toca una miniatura para verla en grande.</p>
           <p class="pequeno solo-pc">En el computador también puedes arrastrar el archivo aquí o pegarlo con Ctrl+V.</p>
           <div id="lista-adjuntos" class="lista-adjuntos"></div>
+          <button type="button" id="leer-ia" class="secundario ancho" hidden>✨ Leer con IA y llenar los campos</button>
+          <div id="leyendo" class="leyendo" hidden><span class="ruedita-p"></span><span id="leyendo-texto">Leyendo el recibo…</span></div>
         </div>
 
         <fieldset class="grupo">
           <legend>¿Qué pasó con la plata?</legend>
-          <div class="segmentos" id="seg-movimiento">
-            <button type="button" data-valor="Salida" class="activo salida">Salió</button>
+          <div class="segmentos cuatro" id="seg-movimiento">
+            <button type="button" data-valor="Por definir" class="activo pd">Por definir</button>
+            <button type="button" data-valor="Salida" class="salida">Salió</button>
             <button type="button" data-valor="Entrada" class="entrada">Entró</button>
             <button type="button" data-valor="Control" class="control">Saldo del banco</button>
           </div>
@@ -60,15 +65,15 @@
             <input type="date" id="fecha" required>
           </label>
           <label>Tipo
-            <select id="tipo" required></select>
+            <select id="tipo"></select>
           </label>
         </div>
 
-        <label>Detalle
-          <input type="text" id="detalle" list="lista-detalles" autocomplete="off" placeholder="EPM, Internet, Jardín…">
-          <datalist id="lista-detalles"></datalist>
-        </label>
-        <div id="valor-sugerido" class="sugerido" hidden></div>
+        <label for="detalle">Detalle</label>
+        <div class="con-boton">
+          <select id="detalle"></select>
+          <button type="button" id="mas-detalle" class="mas" title="Agregar un detalle nuevo a la lista" aria-label="Agregar un detalle nuevo">+</button>
+        </div>
 
         <div class="fila-2">
           <label>Valor
@@ -83,7 +88,6 @@
             </div>
           </fieldset>
         </div>
-
         <p id="valor-extra" class="ayuda-caja" hidden></p>
 
         <div class="fila-2">
@@ -95,14 +99,9 @@
           </label>
         </div>
 
-        <div class="fila-2">
-          <label>Casa
-            <select id="casa"></select>
-          </label>
-          <label>Apartamento
-            <select id="apartamento"></select>
-          </label>
-        </div>
+        <label>Apartamento
+          <select id="apartamento"></select>
+        </label>
 
         <label>Notas
           <textarea id="notas" rows="2" placeholder="Opcional"></textarea>
@@ -113,7 +112,7 @@
       </form>
 
       <div id="resultado" class="tarjeta exito" hidden>
-        <h2>✔ Guardado</h2>
+        <h2 id="resultado-titulo">✔ Guardado</h2>
         <p id="resultado-texto"></p>
         <p id="resultado-soporte" class="pequeno"></p>
         <button type="button" class="principal" id="otro">Registrar otro</button>
@@ -122,14 +121,14 @@
 
     <!-- ============ POR DEFINIR ============ -->
     <section id="vista-pendientes" class="vista" hidden>
-      <p class="explica">Movimientos a los que les falta la cuenta o el apartamento. Complétalos cuando sepas; la hoja se actualiza sola.</p>
-      <p id="cargando-pendientes" class="pequeno" hidden>Cargando…</p>
+      <p class="explica">Movimientos a los que les falta algún dato, o que leyó la IA y falta que revises. Tócalo para completarlo en Registro.</p>
+      <p id="cargando-pendientes" class="cargando" hidden><span class="ruedita-p"></span> Cargando…</p>
       <p id="error-pendientes" class="error" role="alert" hidden></p>
       <div id="lista-pendientes"></div>
-      <p id="sin-pendientes" class="explica" hidden>🎉 No hay nada por definir.</p>
+      <p id="sin-pendientes" class="explica centro" hidden>🎉 No hay nada por definir.</p>
     </section>
 
-    <!-- ============ RECIENTES ============ -->
+    <!-- ============ MOVIMIENTOS ============ -->
     <section id="vista-recientes" class="vista" hidden>
       <div class="filtros">
         <input type="search" id="f-texto" placeholder="Buscar: EPM, Jorge, 401, 018…" autocomplete="off">
@@ -142,14 +141,14 @@
           <select id="f-mov" aria-label="Movimiento">
             <option value="">Salió y entró</option><option value="Salida">Solo lo que salió</option>
             <option value="Entrada">Solo lo que entró</option><option value="Control">Saldos del banco</option>
+            <option value="Por definir">Por definir</option>
           </select>
         </div>
         <div id="f-totales" class="totales"></div>
       </div>
-      <p class="explica">Toca un movimiento para ver y editar todo. "Repetir" crea uno nuevo igual con fecha de hoy; "+ Soporte" le agrega otra foto o PDF (hasta 3).</p>
-      <p id="cargando-recientes" class="pequeno" hidden>Cargando…</p>
+      <p class="explica">Toca un movimiento para verlo y cambiar lo que quieras en Registro.</p>
+      <p id="cargando-recientes" class="cargando" hidden><span class="ruedita-p"></span> Cargando movimientos…</p>
       <p id="error-recientes" class="error" role="alert" hidden></p>
-      <input type="file" id="archivo-extra" accept="image/*,application/pdf" hidden>
       <div id="lista-recientes"></div>
       <p id="sin-resultados" class="explica centro" hidden>No hay movimientos con esa búsqueda.</p>
       <button type="button" id="mas-recientes" class="secundario ancho" hidden>Mostrar más</button>
@@ -157,23 +156,31 @@
 
     <!-- ============ RESUMEN ============ -->
     <section id="vista-resumen" class="vista" hidden>
-      <p id="cargando-resumen" class="pequeno" hidden>Cargando…</p>
+      <label>Mes
+        <select id="r-mes"></select>
+      </label>
+      <p id="cargando-resumen" class="cargando" hidden><span class="ruedita-p"></span> Cargando…</p>
       <p id="error-resumen" class="error" role="alert" hidden></p>
       <div id="contenido-resumen"></div>
-      <p class="pequeno centro">Viene de las hojas Bancos y Tasas; se actualiza sola.</p>
+      <p class="pequeno centro">Viene de las hojas Movimientos, Bancos y Tasas.</p>
     </section>
 
     <!-- ============ AJUSTES ============ -->
     <section id="vista-ajustes" class="vista" hidden>
       <form id="form-ajustes" class="tarjeta">
         <h2>PIN</h2>
-        <p class="explica">El PIN protege tus cuentas. Se escribe una sola vez en este celular. Se cambia en la hoja: menú Cuentas Claras › Cambiar el PIN de la app.</p>
+        <p class="explica">El PIN protege tus cuentas. Se escribe una sola vez en este celular. Se cambia en la hoja: menú Cuentas Claras › Configuración › Cambiar el PIN de la app.</p>
         <label>PIN
           <input type="password" id="pin" inputmode="numeric" autocomplete="off" minlength="4" maxlength="8" required>
         </label>
         <p id="mensaje-ajustes" class="pequeno" role="status"></p>
         <button type="submit" class="principal">Guardar y probar</button>
       </form>
+      <div class="tarjeta">
+        <h2>Conexión y lo guardado en este celular</h2>
+        <p id="detalle-sync" class="explica"></p>
+        <button type="button" id="enviar-ya" class="secundario">Enviar ahora</button>
+      </div>
       <div class="tarjeta">
         <h2>Instalar</h2>
         <p class="explica">En Chrome, toca el menú ⋮ y luego <b>Agregar a la pantalla principal</b> (o <b>Instalar app</b>). Así Cuentas Claras sale en el menú <b>Compartir</b> de WhatsApp.</p>
@@ -194,7 +201,7 @@
 
   <div id="ocupado" class="ocupado" hidden><div class="ruedita"></div><p id="ocupado-texto">Guardando…</p></div>
 
-  <script src="config.js?v=1.3.1"></script>
-  <script src="app.js?v=1.3.1"></script>
+  <script src="config.js?v=1.4.0"></script>
+  <script src="app.js?v=1.4.0"></script>
 </body>
 </html>

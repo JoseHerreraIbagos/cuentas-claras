@@ -1,7 +1,7 @@
 {
   "name": "Cuentas Claras",
   "short_name": "Cuentas Claras",
-  "description": "Registra la plata que entra y sale de tus casas, con la foto del recibo.",
+  "description": "Registra la plata que entra y sale de la casa, con la foto del recibo.",
   "lang": "es-CO",
   "start_url": "./",
   "scope": "./",
