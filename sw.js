@@ -4,8 +4,8 @@
  * - Cola sin internet: lo registrado sin conexión queda en el celular (IndexedDB) y se envía al volver la conexión,
  *   aunque la app esté cerrada (Background Sync de Chrome; si no existe, la app lo envía al abrirse).
  */
-importScripts('config.js?v=1.4.0');
-const VERSION = 'cc-1.4.0';
+importScripts('config.js?v=1.4.2');
+const VERSION = 'cc-1.4.2';
 const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'app.js', 'config.js', 'manifest.webmanifest',
                   'iconos/icono-192.png', 'iconos/icono-512.png'];
 

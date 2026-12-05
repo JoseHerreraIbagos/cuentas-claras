@@ -1,4 +1,4 @@
-/* Cuentas Claras · app del celular (versión 1.4)
+/* Cuentas Claras · app del celular (versión 1.4.2)
  * Habla con el Apps Script de la hoja (self.CC_SERVIDOR). Todo pedido lleva el PIN guardado en este celular.
  * Vistas: Registro (el único lugar donde se crea o se cambia un movimiento) · Por definir · Movimientos · Resumen · Ajustes.
  * Sin internet, lo nuevo queda en una cola en el celular (IndexedDB) y se envía solo al volver la conexión, aunque se cierre la app.
@@ -65,11 +65,14 @@
     const s = $(sel); const actual = s.value;
     s.innerHTML = '';
     opciones.forEach(o => { const op = document.createElement('option'); op.value = op.textContent = o; s.appendChild(op); });
-    s.value = opciones.includes(actual) ? actual : (opciones.includes(porDefecto) ? porDefecto : opciones[0] || '');
+    // Solo se conserva lo que la persona eligió; si no tocó el campo, arranca en el valor por defecto ("Por definir").
+    s.value = s.dataset.tocado && opciones.includes(actual) ? actual : (opciones.includes(porDefecto) ? porDefecto : opciones[0] || '');
     marcarPD(s);
   }
   function marcarPD(s) { s.classList.toggle('es-pd', s.value === PD); }
-  ['tipo', 'detalle', 'cuenta', 'estado', 'apartamento'].forEach(id => $(id).addEventListener('change', () => marcarPD($(id))));
+  const CAMPOS_LISTA = ['tipo', 'detalle', 'cuenta', 'estado', 'apartamento'];
+  CAMPOS_LISTA.forEach(id => $(id).addEventListener('change', () => { $(id).dataset.tocado = '1'; marcarPD($(id)); }));
+  function tocar(id) { $(id).dataset.tocado = '1'; }
   function aplicarListas(L) {
     estado.listas = L;
     llenar('tipo', L.tipo, PD);
@@ -78,17 +81,17 @@
     llenar('apartamento', L.apartamento.map(String), PD);
     llenarDetalles();
   }
-  /** Detalle: solo lo que está en la lista (según el Tipo). "Por definir" siempre está; el botón + agrega uno nuevo. */
+  /** Detalle: solo lo que está en la lista (hoja Listas, columna H). "Por definir" siempre está; el botón + agrega uno nuevo. */
   function llenarDetalles(valor) {
     if (!estado.listas) return;
-    const s = $('detalle'), tipo = $('tipo').value, antes = valor != null ? valor : s.value;
-    const lista = estado.listas.conceptos.filter(c => tipo === PD || c.tipo === tipo).map(c => c.detalle);
+    const s = $('detalle'), antes = valor != null ? valor : s.value;
+    const lista = estado.listas.detalles || (estado.listas.conceptos || []).map(c => c.detalle);
     const unicos = [PD].concat([...new Set(lista)].sort((a, b) => a.localeCompare(b)));
     if (antes && !unicos.includes(antes)) unicos.push(antes);   // un detalle viejo que no está en la lista se conserva
+    const conservar = valor != null || s.dataset.tocado;
     llenar('detalle', unicos, PD);
-    s.value = unicos.includes(antes) ? antes : PD; marcarPD(s);
+    s.value = conservar && unicos.includes(antes) ? antes : PD; marcarPD(s);
   }
-  $('tipo').addEventListener('change', () => llenarDetalles());
   async function cargarListas() {
     const guardadas = localStorage.getItem(LS.listas);
     if (guardadas) { try { aplicarListas(JSON.parse(guardadas)); } catch (e) { /* se recargan abajo */ } }
@@ -101,12 +104,11 @@
     } catch (e) { if (!guardadas) mostrarError('error-nuevo', 'No pude traer las listas: ' + textoError(e)); }
   }
   $('mas-detalle').addEventListener('click', async () => {
-    const tipo = $('tipo').value;
-    const nuevo = (prompt('Nuevo detalle' + (tipo !== PD ? ' para el tipo "' + tipo + '"' : '') + ' (por ejemplo: Gas, Portería, Arreglo baño):') || '').trim();
+    const nuevo = (prompt('Nuevo detalle para la lista (por ejemplo: Gas, Portería, Arreglo baño):') || '').trim();
     if (!nuevo) return;
     try {
       ocupado(true, 'Agregando a la lista…');
-      const r = await api('agregarDetalle', { tipo: tipo, detalle: nuevo });
+      const r = await api('agregarDetalle', { detalle: nuevo });
       const L = Object.assign({}, r); delete L.ok; delete L.detalle;
       localStorage.setItem(LS.listas, JSON.stringify(L));
       estado.listas = L;
@@ -143,10 +145,10 @@
   segmentos('seg-movimiento', 'movimiento', v => {
     const L = estado.listas;
     if (v === 'Control' && L) {
-      if (L.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; llenarDetalles(); marcarPD($('tipo')); }
-      if (L.estado.includes('Control')) { $('estado').value = 'Control'; marcarPD($('estado')); }
+      if (L.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; tocar('tipo'); llenarDetalles(); marcarPD($('tipo')); }
+      if (L.estado.includes('Control')) { $('estado').value = 'Control'; tocar('estado'); marcarPD($('estado')); }
     }
-    if (v === 'Entrada' && L && $('tipo').value === PD && L.tipo.includes('Ingreso')) { $('tipo').value = 'Ingreso'; llenarDetalles(); marcarPD($('tipo')); }
+    if (v === 'Entrada' && L && $('tipo').value === PD && L.tipo.includes('Ingreso')) { $('tipo').value = 'Ingreso'; tocar('tipo'); llenarDetalles(); marcarPD($('tipo')); }
     if ((v === 'Entrada' || v === 'Salida') && $('estado').value === 'Control') { $('estado').value = PD; marcarPD($('estado')); }
     pintarAyudaValor();
   });
@@ -278,6 +280,7 @@
     elegirSegmento('seg-movimiento', 'movimiento', PD);
     elegirSegmento('seg-moneda', 'moneda', 'COP');
     estado.archivos = []; pintarAdjuntos();
+    CAMPOS_LISTA.forEach(id => { delete $(id).dataset.tocado; });
     if (estado.listas) aplicarListas(estado.listas);
     visor.cerrar();
     leerValor(); mostrarError('error-nuevo', '');
@@ -345,6 +348,7 @@
     const s = $(sel); const v = valor == null ? '' : String(valor);
     if (v && ![...s.options].some(o => o.value === v)) { const o = document.createElement('option'); o.value = o.textContent = v; s.appendChild(o); }
     s.value = v || PD;
+    s.dataset.tocado = '1';
   }
   async function abrirEdicion(id) {
     try {
@@ -550,10 +554,10 @@
     $('resultado').hidden = true; $('form-nuevo').hidden = false;
     mostrar('nuevo');
     elegirSegmento('seg-movimiento', 'movimiento', 'Control');
-    if (estado.listas && estado.listas.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; llenarDetalles(); }
-    if (estado.listas && estado.listas.estado.includes('Control')) $('estado').value = 'Control';
+    if (estado.listas && estado.listas.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; tocar('tipo'); llenarDetalles(); }
+    if (estado.listas && estado.listas.estado.includes('Control')) { $('estado').value = 'Control'; tocar('estado'); }
     ponerEnLista('cuenta', banco);
-    if ([...$('detalle').options].some(o => o.value === banco)) $('detalle').value = banco;
+    if ([...$('detalle').options].some(o => o.value === banco)) { $('detalle').value = banco; tocar('detalle'); }
     ['tipo', 'detalle', 'cuenta', 'estado'].forEach(x => marcarPD($(x)));
     $('aviso').textContent = 'Escribe el saldo que ves hoy en la app de ' + banco + '. Abajo te digo si cuadra con tus registros.';
     $('aviso').hidden = false;
