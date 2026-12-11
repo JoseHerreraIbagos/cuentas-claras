@@ -1,4 +1,4 @@
-/* Cuentas Claras · app del celular (versión 1.4.4)
+/* Cuentas Claras · app del celular (versión 1.5)
  * Habla con el Apps Script de la hoja (self.CC_SERVIDOR). Todo pedido lleva el PIN guardado en este celular.
  * Vistas: Registro (el único lugar donde se crea o se cambia un movimiento) · Por definir · Movimientos · Resumen · Ajustes.
  * Sin internet, lo nuevo queda en una cola en el celular (IndexedDB) y se envía solo al volver la conexión, aunque se cierre la app.
@@ -8,6 +8,15 @@
   const $ = id => document.getElementById(id);
   const LS = { pin: 'cc_pin', listas: 'cc_listas' };
   const PD = 'Por definir';
+  /** Íconos dibujados (SVG), en vez de emojis: se ven igual en cualquier celular. */
+  const ICONOS = {
+    clip: '<path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/>',
+    archivo: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    flecha: '<path d="M9 6l6 6-6 6"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  };
+  function icono(n) { return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + ICONOS[n] + '</svg>'; }
   const MAX_SOPORTES = 2;
   const estado = { movimiento: PD, moneda: 'COP', archivos: [], listas: null, editando: null, resumen: null,
                    textoCompartido: '', ultimaCarga: null };
@@ -179,7 +188,7 @@
         if (b) {
           const reg = aNumero(b.actual) || 0;
           t = 'Según tus registros, ' + b.banco + ' debería tener ' + pesos(reg) + '.';
-          if (n > 0) t += Math.round(n - reg) === 0 ? ' ✔ Cuadra.' : ' Diferencia: ' + pesos(n - reg) + ' (revisa si falta registrar algo).';
+          if (n > 0) t += Math.round(n - reg) === 0 ? ' Cuadra.' : ' Diferencia: ' + pesos(n - reg) + ' (revisa si falta registrar algo).';
         }
       }
     }
@@ -195,11 +204,11 @@
     const cont = $('lista-adjuntos'); cont.innerHTML = '';
     estado.archivos.forEach((f, i) => {
       const d = document.createElement('div'); d.className = 'adj';
-      d.innerHTML = /^image\//.test(f.type) ? '<img alt="Soporte ' + (i + 1) + '">' : '<div class="pdf">📄</div>';
+      d.innerHTML = /^image\//.test(f.type) ? '<img alt="Soporte ' + (i + 1) + '">' : '<div class="pdf">' + icono('archivo') + '</div>';
       if (/^image\//.test(f.type)) d.querySelector('img').src = URL.createObjectURL(f);
       d.firstChild.addEventListener('click', () => verBlob(f, f.type, f.name || 'Soporte ' + (i + 1)));
       const nom = document.createElement('div'); nom.textContent = (i + 1) + '. ' + (f.name || 'archivo'); d.appendChild(nom);
-      const q = document.createElement('button'); q.type = 'button'; q.textContent = '×'; q.title = 'Quitar';
+      const q = document.createElement('button'); q.type = 'button'; q.innerHTML = icono('x'); q.title = 'Quitar'; q.setAttribute('aria-label', 'Quitar');
       q.addEventListener('click', () => { estado.archivos.splice(i, 1); pintarAdjuntos(); });
       d.appendChild(q); cont.appendChild(d);
     });
@@ -293,7 +302,7 @@
     $('notas').value = [quitarNotaIA($('notas').value), nota].filter(Boolean).join('\n');
     estado.notaIA = nota;
     leerValor();
-    $('aviso').innerHTML = '✨ La IA leyó ' + (leidos.length === 1 ? 'el soporte' : 'los ' + leidos.length + ' soportes juntos') +
+    $('aviso').innerHTML = 'La IA leyó ' + (leidos.length === 1 ? 'el soporte' : 'los ' + leidos.length + ' soportes juntos') +
       ' y llenó lo marcado en amarillo (confianza ' + esc(d.confianza || '?') + '). Revísalo, corrige lo que haga falta y guarda.' +
       (docs.length ? '<br><span class="pequeno">' + docs.map(esc).join('<br>') + '</span>' : '');
     $('aviso').hidden = false;
@@ -347,7 +356,7 @@
                          : await api('guardar', { datos: datos, archivos: archivos });
       estado.resumen = null;
       borrarCompartido();
-      mostrarResultado('✔ Guardado', (editando ? 'Cambios guardados en el movimiento ' : 'Quedó como el movimiento ') + id3(r.id) + ': ' +
+      mostrarResultado('Guardado', (editando ? 'Cambios guardados en el movimiento ' : 'Quedó como el movimiento ') + id3(r.id) + ': ' +
         (datos.detalle !== PD ? datos.detalle : datos.tipo) + ' · ' + (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '.' +
         (r.corridos ? ' Por su fecha, quedó en su lugar y ' + r.corridos + ' movimiento(s) cambiaron de número.' : ''),
         r.soportes && r.soportes.length ? 'Soportes: ' + r.soportes.join(' · ') : 'Sin soporte adjunto.');
@@ -358,7 +367,7 @@
           await cola.poner({ idCliente: datos.idCliente, datos: datos, archivos: archivos, cuando: Date.now() });
           pedirEnvioEnSegundoPlano();
           pintarSync(); borrarCompartido();
-          mostrarResultado('📱 Guardado en el celular', 'Sin internet: quedó guardado en este celular (' + (datos.detalle !== PD ? datos.detalle : datos.tipo) + ' · ' +
+          mostrarResultado('Guardado en el celular', 'Sin internet: quedó guardado en este celular (' + (datos.detalle !== PD ? datos.detalle : datos.tipo) + ' · ' +
             (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '). Se envía solo apenas vuelva la conexión, aunque cierres la app. Arriba ves cuántos faltan por subir.',
             archivos.length ? archivos.length + ' soporte(s) esperando con él.' : '');
           return;
@@ -424,7 +433,7 @@
     se.innerHTML = m.soportes.length ? '<b>Soportes guardados (' + m.soportes.length + ' de 2):</b>' : '<b>Sin soportes todavía.</b>';
     m.soportes.forEach((s, k) => {
       const d = document.createElement('div'); d.className = 'sop-fila';
-      const v = document.createElement('button'); v.type = 'button'; v.className = 'enlace-azul'; v.textContent = '📎 ' + s.nombre;
+      const v = document.createElement('button'); v.type = 'button'; v.className = 'enlace-azul'; v.innerHTML = icono('clip'); v.appendChild(document.createTextNode(s.nombre));
       v.addEventListener('click', () => verSoporte(m.id, k, s));
       const q = document.createElement('button'); q.type = 'button'; q.className = 'enlace'; q.textContent = 'Quitar';
       q.addEventListener('click', () => quitarSoporte(m, k, s));
@@ -454,12 +463,12 @@
     t.addEventListener('click', () => abrirEdicion(f.id));
     t.innerHTML = '<div class="linea1"><span>' + id3(f.id) + ' · ' + esc(f.detalle !== PD ? f.detalle : f.tipo) + '</span>' +
       '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor || 0) + '</span></div>' +
-      '<div class="pequeno">' + fechaCorta(f.fecha) + ' · ' + esc(f.tipo) + ' · ' + esc(f.cuenta) +
-      (f.apartamento && f.apartamento !== 'General' && f.apartamento !== PD ? ' · Apto ' + esc(f.apartamento) : '') +
-      ' · ' + f.soportes + ' soporte' + (f.soportes === 1 ? '' : 's') + '</div>' +
+      '<div class="meta"><span>' + fechaCorta(f.fecha) + '</span><span>' + esc(f.tipo) + '</span><span>' + esc(f.cuenta) + '</span>' +
+      (f.apartamento && f.apartamento !== 'General' && f.apartamento !== PD ? '<span>Apto ' + esc(f.apartamento) + '</span>' : '') +
+      '<span>' + (f.soportes ? f.soportes + ' soporte' + (f.soportes === 1 ? '' : 's') : 'sin soporte') + '</span></div>' +
       (conFaltas && f.faltan && f.faltan.length ? '<div class="faltas">' + f.faltan.map(x => '<span class="falta">Falta ' + esc(x) + '</span>').join('') + '</div>' : '') +
       (f.porConfirmar ? '<span class="leido">Sin revisar</span>' : '') +
-      '<div class="ver">Toca para ver y editar ›</div>';
+      '<span class="flecha">' + icono('flecha') + '</span>';
     return t;
   }
   async function cargarPendientes() {
@@ -548,14 +557,14 @@
         fila('Entró', p(m.entro), 'ok') + fila('Salió', p(m.salio), 'mal') + fila('Neto', (m.entro - m.salio < 0 ? '-' : '') + p(Math.abs(m.entro - m.salio))) +
         fila('Movimientos', String(m.cantidad)) + '</div>' +
         (cuentas.length ? '<div class="meses" style="margin-top:10px"><div class="mes-fila cab"><span>Cuenta</span><span class="num">Entró</span><span class="num">Salió</span><span class="num">Neto</span></div>' +
-          cuentas.map(k => { const x = m.porCuenta[k]; return '<div class="mes-fila" data-cuenta="' + esc(k) + '"><span>' + esc(k) + ' ›</span><span class="num ok">' + p(x.entro) + '</span><span class="num mal">' + p(x.salio) + '</span><span class="num">' + ((x.entro - x.salio) < 0 ? '-' : '') + p(Math.abs(x.entro - x.salio)) + '</span></div>'; }).join('') + '</div>' : '') +
-        '<p class="pequeno">Toca una cuenta para ver sus movimientos de este mes.</p>');
+          cuentas.map(k => { const x = m.porCuenta[k]; return '<div class="mes-fila" data-cuenta="' + esc(k) + '"><span>' + esc(k) + '</span><span class="num ok">' + p(x.entro) + '</span><span class="num mal">' + p(x.salio) + '</span><span class="num">' + ((x.entro - x.salio) < 0 ? '-' : '') + p(Math.abs(x.entro - x.salio)) + '</span></div>'; }).join('') + '</div>' : '') +
+        '<p class="pequeno">Toca una cuenta para ver sus movimientos.</p>');
       t.querySelectorAll('[data-cuenta]').forEach(d => d.addEventListener('click', () => verEnMovimientos(m.clave, d.dataset.cuenta)));
 
       r.bancos.forEach(b => {
         const esTotal = /total/i.test(b.banco);
         const dif = String(b.diferencia || '').trim();
-        const d = tarjeta('<h2>' + esc(b.banco) + '</h2><div class="grande">' + esc(b.actual) + '</div><div class="pequeno">saldo según tus registros (hoy)</div>' +
+        const d = tarjeta('<h2>' + esc(b.banco) + '</h2><div class="grande">' + esc(b.actual) + '</div><div class="pequeno">Saldo hoy, según lo registrado</div>' +
           '<div class="cifras">' + fila('Saldo inicial', b.inicial || '-') + fila('Entradas', b.entradas || '-', 'ok') + fila('Salidas', b.salidas || '-', 'mal') +
           (esTotal ? '' : fila('Último saldo reportado' + (b.fechaSaldoBanco ? ' (' + b.fechaSaldoBanco + ')' : ''), b.saldoBanco || '-') +
             fila('Diferencia con lo reportado', dif || '-', dif && !/^\$?\s*-?0([.,]0+)?$|^-$/.test(dif) ? 'mal' : 'ok')) + '</div>',
@@ -567,11 +576,11 @@
       const ta = tarjeta('<h2>Año ' + esc(a.anio) + '</h2><div class="cifras">' + fila('Entró', p(a.entro), 'ok') + fila('Salió', p(a.salio), 'mal') +
         fila('Neto', (a.entro - a.salio < 0 ? '-' : '') + p(Math.abs(a.entro - a.salio))) + '</div>' +
         '<div class="meses" style="margin-top:10px"><div class="mes-fila cab"><span>Mes</span><span class="num">Entró</span><span class="num">Salió</span><span class="num">Neto</span></div>' +
-        a.meses.slice().reverse().map(x => '<div class="mes-fila' + (x.clave === m.clave ? ' elegido' : '') + '" data-mes="' + x.clave + '"><span>' + esc(x.nombre.split(' ')[0]) + ' ›</span><span class="num ok">' + p(x.entro) + '</span><span class="num mal">' + p(x.salio) + '</span><span class="num">' + ((x.entro - x.salio) < 0 ? '-' : '') + p(Math.abs(x.entro - x.salio)) + '</span></div>').join('') +
+        a.meses.slice().reverse().map(x => '<div class="mes-fila' + (x.clave === m.clave ? ' elegido' : '') + '" data-mes="' + x.clave + '"><span>' + esc(x.nombre.split(' ')[0]) + '</span><span class="num ok">' + p(x.entro) + '</span><span class="num mal">' + p(x.salio) + '</span><span class="num">' + ((x.entro - x.salio) < 0 ? '-' : '') + p(Math.abs(x.entro - x.salio)) + '</span></div>').join('') +
         '</div><p class="pequeno">Toca un mes para verlo arriba.</p>');
       ta.querySelectorAll('[data-mes]').forEach(d => d.addEventListener('click', () => { cargarResumen(d.dataset.mes); }));
 
-      const pd = tarjeta('<h2>Por definir</h2><div class="cifras">' + fila('Movimientos con algo por definir o por revisar', String(r.pendientes)) + '</div>');
+      const pd = tarjeta('<h2>Por definir</h2><div class="cifras">' + fila('Con algo por definir o sin revisar', String(r.pendientes)) + '</div>');
       if (r.pendientes) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'secundario'; bt.textContent = 'Ver cuáles'; bt.addEventListener('click', () => mostrar('pendientes')); pd.appendChild(bt); }
       tarjeta('<h2>Dólar</h2><div class="cifras">' + fila('Promedio del ' + r.dolar.fecha, '$' + r.dolar.promedio) + fila('Fuentes', r.dolar.fuentes) + '</div>');
     } catch (e) { mostrarError('error-resumen', textoError(e)); }
@@ -740,12 +749,12 @@
     let ultimo = null; try { ultimo = await config.leer('ultimoEnvio'); } catch (e) {}
     const err = items.find(x => x.error);
     $('detalle-sync').innerHTML =
-      '<b>Conexión:</b> ' + (enLinea ? '🟢 hay internet' : '🔴 sin internet') + '<br>' +
-      '<b>Por subir:</b> ' + (n ? n + ' movimiento(s) guardado(s) en este celular. Se envían solos al volver internet, aunque cierres la app.' : 'nada, todo está en la hoja ✔') + '<br>' +
+      '<b>Conexión:</b> ' + (enLinea ? '<span class="punto si"></span>hay internet' : '<span class="punto no"></span>sin internet') + '<br>' +
+      '<b>Por subir:</b> ' + (n ? n + ' movimiento(s) guardado(s) en este celular. Se envían solos al volver internet, aunque cierres la app.' : 'nada, todo está en la hoja') + '<br>' +
       (err ? '<b>Ojo:</b> el servidor no aceptó uno: ' + esc(err.error) + '<br>' : '') +
       '<b>Último envío desde la cola:</b> ' + (ultimo ? new Date(ultimo).toLocaleString('es-CO') : '—') + '<br>' +
       '<b>Datos traídos de la hoja:</b> ' + (estado.ultimaCarga ? 'hoy a las ' + hora(estado.ultimaCarga) : '—') +
-      '<br><span class="pequeno">Las fotos y los datos se guardan en la hoja y en Drive apenas tocas Guardar con internet; lo que ves en las pestañas se trae de la hoja cada vez que las abres.</span>';
+      '';
     $('enviar-ya').hidden = !n;
   }
   $('estado-sync').addEventListener('click', () => mostrar('ajustes'));
@@ -766,7 +775,7 @@
     try {
       await api('probar');
       config.poner('pin', pin).catch(() => {});   // para que el envío en segundo plano pueda usarlo
-      $('mensaje-ajustes').textContent = '✔ Listo, el PIN funciona.';
+      $('mensaje-ajustes').textContent = 'Listo, el PIN funciona.';
       await cargarListas(); actualizarGlobo(); enviarCola();
       setTimeout(() => mostrar('nuevo'), 700);
     } catch (err) {
