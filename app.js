@@ -1,4 +1,4 @@
-/* Cuentas Claras · app del celular (versión 1.4.2)
+/* Cuentas Claras · app del celular (versión 1.4.4)
  * Habla con el Apps Script de la hoja (self.CC_SERVIDOR). Todo pedido lleva el PIN guardado en este celular.
  * Vistas: Registro (el único lugar donde se crea o se cambia un movimiento) · Por definir · Movimientos · Resumen · Ajustes.
  * Sin internet, lo nuevo queda en una cola en el celular (IndexedDB) y se envía solo al volver la conexión, aunque se cierre la app.
@@ -141,15 +141,25 @@
   function elegirSegmento(id, clave, valor) {
     $(id).querySelectorAll('button').forEach(x => x.classList.toggle('activo', x.dataset.valor === valor));
     estado[clave] = valor;
+    if (id === 'seg-movimiento') $('form-nuevo').dataset.mov = codigoMov(valor);   // el color del formulario sigue al movimiento
   }
+  function codigoMov(m) { return m === 'Salida' || m === 'Entrada' || m === 'Control' ? m : 'PD'; }
   segmentos('seg-movimiento', 'movimiento', v => {
+    // El Tipo sigue al Movimiento cada vez que se cambia: Entró → Ingreso, Saldo del banco → Saldo extracto,
+    // Salió o Por definir → Por definir. Solo se respeta un Tipo que la persona eligió a mano (uno distinto de estos).
     const L = estado.listas;
-    if (v === 'Control' && L) {
-      if (L.tipo.includes('Saldo extracto')) { $('tipo').value = 'Saldo extracto'; tocar('tipo'); llenarDetalles(); marcarPD($('tipo')); }
-      if (L.estado.includes('Control')) { $('estado').value = 'Control'; tocar('estado'); marcarPD($('estado')); }
+    if (L) {
+      const actual = $('tipo').value, automatico = actual === PD || actual === 'Ingreso' || actual === 'Saldo extracto';
+      let nuevo = v === 'Control' ? 'Saldo extracto' : v === 'Entrada' ? 'Ingreso' : PD;
+      if (nuevo !== PD && !L.tipo.includes(nuevo)) nuevo = PD;
+      if (automatico && actual !== nuevo) {
+        $('tipo').value = nuevo;
+        if (nuevo === PD) delete $('tipo').dataset.tocado; else tocar('tipo');
+        llenarDetalles(); marcarPD($('tipo'));
+      }
+      if (v === 'Control' && L.estado.includes('Control')) { $('estado').value = 'Control'; tocar('estado'); marcarPD($('estado')); }
+      else if (v !== 'Control' && $('estado').value === 'Control') { $('estado').value = PD; delete $('estado').dataset.tocado; marcarPD($('estado')); }
     }
-    if (v === 'Entrada' && L && $('tipo').value === PD && L.tipo.includes('Ingreso')) { $('tipo').value = 'Ingreso'; tocar('tipo'); llenarDetalles(); marcarPD($('tipo')); }
-    if ((v === 'Entrada' || v === 'Salida') && $('estado').value === 'Control') { $('estado').value = PD; marcarPD($('estado')); }
     pintarAyudaValor();
   });
   segmentos('seg-moneda', 'moneda', leerValor);
@@ -241,18 +251,34 @@
     const inicio = Date.now();
     const reloj = setInterval(() => { $('leyendo-texto').textContent = 'Leyendo el recibo con IA… ' + Math.round((Date.now() - inicio) / 1000) + ' s'; }, 500);
     try {
-      const extra = { texto: [estado.textoCompartido, $('notas').value].filter(Boolean).join('\n') };
-      if (estado.archivos.length) {
-        const p = await prepararArchivo(estado.archivos[0]);
-        extra.archivo = { nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) };
-      } else { extra.id = estado.editando.id; extra.n = 0; }
+      // Se leen JUNTOS todos los soportes del movimiento (máximo 2): los ya guardados y los nuevos sin guardar.
+      const notasSinIA = quitarNotaIA($('notas').value);
+      const comp = estado.textoCompartido && !notasSinIA.includes(estado.textoCompartido) ? estado.textoCompartido : '';
+      const extra = { texto: [comp, notasSinIA].filter(Boolean).join('\n'), archivos: [] };
+      if (estado.editando) extra.id = estado.editando.id;
+      for (const f of estado.archivos) {
+        const p = await prepararArchivo(f);
+        extra.archivos.push({ nombre: p.nombre, tipo: p.tipo, base64: await aBase64(p.blob) });
+      }
       const r = await api('leer', extra);
-      llenarConLectura(r.datos, r.fuente);
+      llenarConLectura(r.datos, r.fuente, r.leidos || []);
     } catch (e) { mostrarError('error-nuevo', 'No se pudo leer: ' + textoError(e)); }
     finally { clearInterval(reloj); $('leyendo').hidden = true; $('leyendo-texto').textContent = 'Leyendo el recibo…'; pintarAdjuntos(); }
   });
-  function llenarConLectura(d, fuente) {
-    document.querySelectorAll('.leido-ia').forEach(x => x.classList.remove('leido-ia'));
+  /** Se recuerda lo que escribió la última lectura en Notas, para reemplazarlo (y no repetirlo) al volver a leer. */
+  function quitarNotaIA(txt) {
+    txt = String(txt || '');
+    if (estado.notaIA) txt = txt.split(estado.notaIA).join('');
+    return txt.replace(/\n{2,}/g, '\n').trim();
+  }
+  function llenarConLectura(d, fuente, leidos) {
+    // Lo que llenó la lectura anterior vuelve a "Por definir" antes de poner lo nuevo
+    document.querySelectorAll('.leido-ia').forEach(x => {
+      if (x.tagName === 'SELECT') { x.value = PD; delete x.dataset.tocado; marcarPD(x); }
+      if (x.id === 'valor') x.value = '';
+      if (x.id === 'seg-movimiento') elegirSegmento('seg-movimiento', 'movimiento', PD);
+      x.classList.remove('leido-ia');
+    });
     const marca = el => el.classList.add('leido-ia');
     const poner = (id, v) => { if (v && v !== PD) { ponerEnLista(id, v); marcarPD($(id)); marca($(id)); } };
     if (d.fecha) { $('fecha').value = d.fecha; marca($('fecha')); }
@@ -261,17 +287,23 @@
     if (d.movimiento && d.movimiento !== PD) { elegirSegmento('seg-movimiento', 'movimiento', d.movimiento); marca($('seg-movimiento')); }
     poner('tipo', d.tipo); llenarDetalles(); poner('detalle', d.detalle);
     poner('cuenta', d.cuenta); poner('apartamento', String(d.apartamento || '')); poner('estado', d.estado);
-    const nota = ['Leído con IA (' + fuente + ')', d.resumen, d.contraparte ? 'Contraparte: ' + d.contraparte : ''].filter(Boolean).join('. ');
-    $('notas').value = [$('notas').value.trim(), nota].filter(Boolean).join('\n');
+    const docs = (leidos || []).map((n, i) => 'Soporte ' + (i + 1) + ' (' + n + ')' + (d.documentos && d.documentos[i] ? ': ' + d.documentos[i] : ''));
+    const nota = ['Leído con IA (' + fuente + ') de ' + (leidos.length === 1 ? '1 soporte' : leidos.length + ' soportes juntos'),
+                  d.resumen, d.contraparte ? 'Contraparte: ' + d.contraparte : ''].filter(Boolean).join('. ');
+    $('notas').value = [quitarNotaIA($('notas').value), nota].filter(Boolean).join('\n');
+    estado.notaIA = nota;
     leerValor();
-    $('aviso').textContent = '✨ La IA llenó lo marcado en amarillo (confianza ' + (d.confianza || '?') + '). Revísalo, corrige lo que haga falta y guarda.';
+    $('aviso').innerHTML = '✨ La IA leyó ' + (leidos.length === 1 ? 'el soporte' : 'los ' + leidos.length + ' soportes juntos') +
+      ' y llenó lo marcado en amarillo (confianza ' + esc(d.confianza || '?') + '). Revísalo, corrige lo que haga falta y guarda.' +
+      (docs.length ? '<br><span class="pequeno">' + docs.map(esc).join('<br>') + '</span>' : '');
     $('aviso').hidden = false;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   /* ---------------- guardar ---------------- */
-  function limpiarFormulario() {
-    estado.editando = null; estado.textoCompartido = '';
+  function limpiarFormulario(conservarCompartido) {
+    if (!conservarCompartido) borrarCompartido();
+    estado.editando = null; estado.textoCompartido = ''; estado.notaIA = '';
     $('modo-edicion').hidden = true; $('soportes-existentes').hidden = true; $('aviso').hidden = true;
     $('boton-guardar').textContent = 'Guardar';
     $('form-nuevo').reset();
@@ -314,6 +346,7 @@
       const r = editando ? await api('editar', { id: editando.id, datos: datos, archivos: archivos })
                          : await api('guardar', { datos: datos, archivos: archivos });
       estado.resumen = null;
+      borrarCompartido();
       mostrarResultado('✔ Guardado', (editando ? 'Cambios guardados en el movimiento ' : 'Quedó como el movimiento ') + id3(r.id) + ': ' +
         (datos.detalle !== PD ? datos.detalle : datos.tipo) + ' · ' + (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '.' +
         (r.corridos ? ' Por su fecha, quedó en su lugar y ' + r.corridos + ' movimiento(s) cambiaron de número.' : ''),
@@ -324,7 +357,7 @@
         try {
           await cola.poner({ idCliente: datos.idCliente, datos: datos, archivos: archivos, cuando: Date.now() });
           pedirEnvioEnSegundoPlano();
-          pintarSync();
+          pintarSync(); borrarCompartido();
           mostrarResultado('📱 Guardado en el celular', 'Sin internet: quedó guardado en este celular (' + (datos.detalle !== PD ? datos.detalle : datos.tipo) + ' · ' +
             (datos.moneda === 'USD' ? 'US' : '') + pesos(valor) + '). Se envía solo apenas vuelva la conexión, aunque cierres la app. Arriba ves cuántos faltan por subir.',
             archivos.length ? archivos.length + ' soporte(s) esperando con él.' : '');
@@ -367,17 +400,23 @@
       ponerEnLista('cuenta', m.cuenta); ponerEnLista('estado', m.estado); ponerEnLista('apartamento', m.apartamento);
       ['tipo', 'detalle', 'cuenta', 'estado', 'apartamento'].forEach(x => marcarPD($(x)));
       $('notas').value = m.notas || '';
-      if (m.porConfirmar) { $('aviso').textContent = 'Este lo leyó la IA. Revisa cada campo; al guardar queda confirmado.'; $('aviso').hidden = false; }
+      if (m.porConfirmar) { $('aviso').textContent = 'Este movimiento todavía no está revisado. Revisa cada campo contra el soporte; al guardar queda marcado como revisado.'; $('aviso').hidden = false; }
       leerValor();
       pintarExistentes();
       pintarAdjuntos();
-      $('boton-guardar').textContent = m.porConfirmar ? 'Confirmar y guardar' : 'Guardar cambios';
+      $('boton-guardar').textContent = m.porConfirmar ? 'Guardar y marcar revisado' : 'Guardar cambios';
       mostrar('nuevo');
       if (m.soportes.length && pantallaAncha()) verSoporte(m.id, 0, m.soportes[0]);
     } catch (e) { alert(textoError(e)); }
     finally { ocupado(false); }
   }
   $('cancelar-edicion').addEventListener('click', () => { limpiarFormulario(); window.scrollTo(0, 0); });
+  $('limpiar').addEventListener('click', () => {
+    const hay = estado.archivos.length || aNumero($('valor').value) > 0 || $('notas').value.trim() || estado.movimiento !== PD ||
+                CAMPOS_LISTA.some(id => $(id).value !== PD);
+    if (hay && !confirm('¿Borrar todo lo que hay en Registro (campos y fotos sin guardar)? Lo que ya está guardado en la hoja no se toca.')) return;
+    limpiarFormulario(); window.scrollTo(0, 0);
+  });
 
   function pintarExistentes() {
     const m = estado.editando, se = $('soportes-existentes');
@@ -411,6 +450,7 @@
   function pintarGlobo(n) { $('cuenta-pendientes').textContent = n; $('cuenta-pendientes').hidden = !n; }
   function tarjetaMov(f, conFaltas) {
     const t = document.createElement('div'); t.className = 'tarjeta reciente tocable' + (conFaltas ? ' pendiente' : '');
+    t.dataset.mov = codigoMov(f.movimiento);
     t.addEventListener('click', () => abrirEdicion(f.id));
     t.innerHTML = '<div class="linea1"><span>' + id3(f.id) + ' · ' + esc(f.detalle !== PD ? f.detalle : f.tipo) + '</span>' +
       '<span class="valor ' + esc(f.movimiento) + '">' + (f.moneda === 'USD' ? 'US' : '') + pesos(f.valor || 0) + '</span></div>' +
@@ -418,7 +458,7 @@
       (f.apartamento && f.apartamento !== 'General' && f.apartamento !== PD ? ' · Apto ' + esc(f.apartamento) : '') +
       ' · ' + f.soportes + ' soporte' + (f.soportes === 1 ? '' : 's') + '</div>' +
       (conFaltas && f.faltan && f.faltan.length ? '<div class="faltas">' + f.faltan.map(x => '<span class="falta">Falta ' + esc(x) + '</span>').join('') + '</div>' : '') +
-      (f.porConfirmar ? '<span class="leido">Leído automáticamente: revisa</span>' : '') +
+      (f.porConfirmar ? '<span class="leido">Sin revisar</span>' : '') +
       '<div class="ver">Toca para ver y editar ›</div>';
     return t;
   }
@@ -517,8 +557,8 @@
         const dif = String(b.diferencia || '').trim();
         const d = tarjeta('<h2>' + esc(b.banco) + '</h2><div class="grande">' + esc(b.actual) + '</div><div class="pequeno">saldo según tus registros (hoy)</div>' +
           '<div class="cifras">' + fila('Saldo inicial', b.inicial || '-') + fila('Entradas', b.entradas || '-', 'ok') + fila('Salidas', b.salidas || '-', 'mal') +
-          (esTotal ? '' : fila('Último saldo del banco' + (b.fechaSaldoBanco ? ' (' + b.fechaSaldoBanco + ')' : ''), b.saldoBanco || '-') +
-            fila('Diferencia con el banco', dif || '-', dif && !/^\$?\s*-?0([.,]0+)?$|^-$/.test(dif) ? 'mal' : 'ok')) + '</div>',
+          (esTotal ? '' : fila('Último saldo reportado' + (b.fechaSaldoBanco ? ' (' + b.fechaSaldoBanco + ')' : ''), b.saldoBanco || '-') +
+            fila('Diferencia con lo reportado', dif || '-', dif && !/^\$?\s*-?0([.,]0+)?$|^-$/.test(dif) ? 'mal' : 'ok')) + '</div>',
           'banco-' + (b.banco || '').split(' ')[0]);
         if (!esTotal) { const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'secundario'; bt.textContent = 'Anotar el saldo de hoy'; bt.addEventListener('click', () => anotarSaldo(b.banco)); d.appendChild(bt); }
       });
@@ -740,29 +780,49 @@
   $('version').textContent = self.CC_VERSION;
 
   /* ---------------- lo que llega desde Compartir (WhatsApp): archivos y texto ---------------- */
+  // Cada vez que se comparte, Android abre la app de nuevo. Por eso lo compartido NO se borra al leerlo: se acumula
+  // (el service worker suma lo nuevo) hasta que se guarda el movimiento o se toca "Limpiar todo". Lo que se escribió
+  // en Notas entre un compartido y otro se guarda aparte para no perderlo.
+  const LS_NOTAS_COMP = 'cc-notas-compartido';
+  async function borrarCompartido() {
+    estado.hayCompartido = false; localStorage.removeItem(LS_NOTAS_COMP);
+    try { if ('caches' in window) await caches.delete('cc-compartido'); } catch (e) { /* nada */ }
+  }
+  $('notas').addEventListener('input', () => {
+    if (estado.hayCompartido) localStorage.setItem(LS_NOTAS_COMP, JSON.stringify({ notas: $('notas').value, texto: estado.textoCompartido }));
+  });
   async function tomarCompartido() {
     if (!/[?&]compartido=1/.test(location.search) || !('caches' in window)) return;
     try {
       const c = await caches.open('cc-compartido');
       const llegaron = [];
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 6; i++) {
         const r = await c.match('compartido-' + i);
         if (!r) continue;
         const blob = await r.blob();
         const nombre = decodeURIComponent(r.headers.get('X-Nombre') || 'compartido');
         llegaron.push(new File([blob], nombre, { type: blob.type || r.headers.get('Content-Type') || '' }));
-        await c.delete('compartido-' + i);
       }
       const rt = await c.match('compartido-texto');
-      let texto = '';
-      if (rt) { texto = (await rt.text()).trim(); await c.delete('compartido-texto'); }
-      limpiarFormulario();
+      const texto = rt ? (await rt.text()).trim() : '';
+      limpiarFormulario(true);
       mostrar('nuevo');
-      agregarArchivos(llegaron);
-      if (texto) { estado.textoCompartido = texto; $('notas').value = texto; }
-      if (llegaron.length || texto) {
-        $('aviso').textContent = 'Llegó desde Compartir' + (texto ? ' con texto (quedó en Notas)' : '') +
-          (llegaron.length ? '. Toca "Leer con IA" para llenar los campos, o llénalos tú.' : '.');
+      const puestos = agregarArchivos(llegaron);
+      estado.hayCompartido = !!(llegaron.length || texto);
+      if (texto) {
+        estado.textoCompartido = texto;
+        let previo = null; try { previo = JSON.parse(localStorage.getItem(LS_NOTAS_COMP) || 'null'); } catch (e) { /* nada */ }
+        // Si ya había notas escritas, se conservan y se les agrega solo el texto nuevo
+        $('notas').value = previo && previo.texto && texto.startsWith(previo.texto)
+          ? [previo.notas.trim(), texto.slice(previo.texto.length).trim()].filter(Boolean).join('\n\n') : texto;
+      }
+      if (estado.hayCompartido) {
+        const partes = [];
+        if (llegaron.length) partes.push(llegaron.length === 1 ? '1 archivo' : llegaron.length + ' archivos');
+        if (texto) partes.push('texto (quedó en Notas)');
+        $('aviso').textContent = 'Llegó desde Compartir: ' + partes.join(' y ') + '. Si compartes algo más, se suma aquí.' +
+          (llegaron.length > puestos ? ' Ojo: solo caben 2 soportes, quedaron los primeros ' + puestos + '.' : '') +
+          (llegaron.length ? ' Toca "Leer con IA" para llenar los campos, o llénalos tú.' : '');
         $('aviso').hidden = false;
       }
     } catch (e) { /* sin archivo */ }

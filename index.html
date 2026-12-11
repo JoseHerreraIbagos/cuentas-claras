@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="iconos/icono-192.png">
   <link rel="apple-touch-icon" href="iconos/icono-192.png">
-  <link rel="stylesheet" href="estilos.css?v=1.4.2">
+  <link rel="stylesheet" href="estilos.css?v=1.4.5">
 </head>
 <body>
   <div id="barra-carga" class="barra-carga" hidden></div>
@@ -31,6 +31,7 @@
     <!-- ============ REGISTRO (crear y editar) ============ -->
     <section id="vista-nuevo" class="vista">
       <form id="form-nuevo" novalidate>
+        <div class="barra-registro"><button type="button" id="limpiar" class="enlace-gris">🧹 Limpiar todo</button></div>
         <div id="modo-edicion" class="edicion" hidden>
           <span>✏️ Editando el movimiento <b id="edicion-id"></b></span>
           <button type="button" id="cancelar-edicion" class="enlace">Cancelar</button>
@@ -104,7 +105,7 @@
         </label>
 
         <label>Notas
-          <textarea id="notas" rows="2" placeholder="Opcional"></textarea>
+          <textarea id="notas" rows="6" placeholder="Opcional"></textarea>
         </label>
 
         <p id="error-nuevo" class="error" role="alert" hidden></p>
@@ -121,7 +122,7 @@
 
     <!-- ============ POR DEFINIR ============ -->
     <section id="vista-pendientes" class="vista" hidden>
-      <p class="explica">Movimientos a los que les falta algún dato, o que leyó la IA y falta que revises. Tócalo para completarlo en Registro.</p>
+      <p class="explica">Movimientos a los que les falta algún dato o que no están marcados como revisados. Tócalo para completarlo en Registro.</p>
       <p id="cargando-pendientes" class="cargando" hidden><span class="ruedita-p"></span> Cargando…</p>
       <p id="error-pendientes" class="error" role="alert" hidden></p>
       <div id="lista-pendientes"></div>
@@ -162,7 +163,7 @@
       <p id="cargando-resumen" class="cargando" hidden><span class="ruedita-p"></span> Cargando…</p>
       <p id="error-resumen" class="error" role="alert" hidden></p>
       <div id="contenido-resumen"></div>
-      <p class="pequeno centro">Viene de las hojas Movimientos, Bancos y Tasas.</p>
+      <p class="pequeno centro">Viene de las hojas Movimientos, Saldos y Tasas.</p>
     </section>
 
     <!-- ============ AJUSTES ============ -->
@@ -201,7 +202,7 @@
 
   <div id="ocupado" class="ocupado" hidden><div class="ruedita"></div><p id="ocupado-texto">Guardando…</p></div>
 
-  <script src="config.js?v=1.4.2"></script>
-  <script src="app.js?v=1.4.2"></script>
+  <script src="config.js?v=1.4.5"></script>
+  <script src="app.js?v=1.4.5"></script>
 </body>
 </html>

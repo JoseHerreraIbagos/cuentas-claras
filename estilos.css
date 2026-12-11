@@ -136,3 +136,49 @@ select.es-pd { background: #FFF6EC; color: var(--naranja-o); }
 .meses .num { text-align: right; }
 .resumen > .secundario { width: 100%; margin-top: 10px; }
 .Por.definir, .valor.Control { color: var(--azul); }
+/* v1.4.3: limpiar todo */
+.barra-registro { display: flex; justify-content: flex-end; margin: -6px 0 4px; }
+.enlace-gris { border: 0; background: none; color: var(--gris); font: inherit; font-size: 14px; text-decoration: underline; padding: 4px; cursor: pointer; }
+
+.banco-Otros { border-left: 5px solid #6AA84F; }
+
+/* v1.4.5: colores con significado. Cada movimiento tiene su color y el formulario lo toma:
+   Salió = rojo, Entró = verde, Saldo del banco = azul, Por definir = ámbar. Lo demás se queda tranquilo. */
+:root {
+  --c-salida: #C0392B; --c-salida-f: #FBEAE8;
+  --c-entrada: #1F8A4C; --c-entrada-f: #E6F4EC;
+  --c-control: #2D6CC0; --c-control-f: #E7F0FB;
+  --c-pd: #B7791F;      --c-pd-f: #FBF1E2;
+}
+.valor, .cifras .num, .grande, #valor { font-variant-numeric: tabular-nums; }
+#form-nuevo { --acento: var(--c-pd); --acento-f: var(--c-pd-f);
+  background: #fff; border-radius: 16px; padding: 12px 14px 16px; border-top: 6px solid var(--acento);
+  box-shadow: 0 1px 2px rgba(31,36,48,.06), 0 4px 14px rgba(31,36,48,.05); transition: border-color .25s ease; }
+#form-nuevo[data-mov="Salida"]  { --acento: var(--c-salida);  --acento-f: var(--c-salida-f); }
+#form-nuevo[data-mov="Entrada"] { --acento: var(--c-entrada); --acento-f: var(--c-entrada-f); }
+#form-nuevo[data-mov="Control"] { --acento: var(--c-control); --acento-f: var(--c-control-f); }
+#form-nuevo .principal { background: var(--acento); transition: background-color .25s ease; }
+#form-nuevo .adjunto { background: var(--fondo); }
+#form-nuevo .grupo legend, #form-nuevo > label, #form-nuevo .fila-2 > label { color: #4A5160; }
+.segmentos button { transition: background-color .2s ease, color .2s ease, border-color .2s ease; cursor: pointer; }
+.segmentos button.pd.activo      { background: var(--c-pd);      color: #fff; border-color: var(--c-pd); }
+.segmentos button.salida.activo  { background: var(--c-salida);  color: #fff; border-color: var(--c-salida); }
+.segmentos button.entrada.activo { background: var(--c-entrada); color: #fff; border-color: var(--c-entrada); }
+.segmentos button.control.activo { background: var(--c-control); color: #fff; border-color: var(--c-control); }
+#seg-moneda button.activo { background: var(--azul); color: #fff; border-color: var(--azul); }
+select.es-pd { background: var(--c-pd-f); color: #8A5A12; border-color: #E9D3AE; }
+textarea#notas { min-height: 144px; line-height: 1.45; }
+.aviso { background: var(--acento-f, #EEF0F7); border-left: 4px solid var(--acento, var(--azul)); color: #2A3150; }
+/* Listas: una franja del color del movimiento a la izquierda */
+.tarjeta.reciente { border-left: 5px solid var(--borde); }
+.tarjeta.reciente[data-mov="Salida"]  { border-left-color: var(--c-salida); }
+.tarjeta.reciente[data-mov="Entrada"] { border-left-color: var(--c-entrada); }
+.tarjeta.reciente[data-mov="Control"] { border-left-color: var(--c-control); }
+.tarjeta.reciente[data-mov="PD"]      { border-left-color: var(--c-pd); }
+.valor.Salida { color: var(--c-salida); } .valor.Entrada { color: var(--c-entrada); } .valor.Control { color: var(--c-control); }
+.ok { color: var(--c-entrada); } .mal { color: var(--c-salida); }
+.pendiente .falta { background: var(--c-pd-f); color: #8A5A12; }
+.globo { background: var(--c-pd); }
+.pestanas button.activa { color: var(--azul); border-bottom-color: var(--azul); }
+:focus-visible { outline: 3px solid #8FA3FF; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01ms !important; } }

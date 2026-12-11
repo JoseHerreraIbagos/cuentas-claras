@@ -4,8 +4,9 @@
  * - Cola sin internet: lo registrado sin conexión queda en el celular (IndexedDB) y se envía al volver la conexión,
  *   aunque la app esté cerrada (Background Sync de Chrome; si no existe, la app lo envía al abrirse).
  */
-importScripts('config.js?v=1.4.2');
-const VERSION = 'cc-1.4.2';
+importScripts('config.js?v=1.4.5');
+const VERSION = 'cc-1.4.5';
+const MAX_COMPARTIDOS = 6;   // se guardan hasta 6; la app toma los primeros 2 (máximo de soportes) y avisa si sobran
 const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'app.js', 'config.js', 'manifest.webmanifest',
                   'iconos/icono-192.png', 'iconos/icono-512.png'];
 
@@ -25,14 +26,26 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       try {
         const fd = await e.request.formData();
-        const fs = fd.getAll('archivo').filter(x => x && typeof x === 'object').slice(0, 2);
-        const texto = [fd.get('titulo'), fd.get('texto')].filter(x => typeof x === 'string' && x.trim()).join('\n');
+        // Lo compartido SE SUMA a lo que ya llegó y no se ha guardado (p. ej. una foto y luego otra, o la foto y luego el texto).
+        // La app lo borra cuando se guarda el movimiento o se toca "Limpiar todo".
+        const fs = fd.getAll('archivo').filter(x => x && typeof x === 'object');
+        const texto = [fd.get('titulo'), fd.get('texto')].filter(x => typeof x === 'string' && x.trim()).join('\n').trim();
         const c = await caches.open('cc-compartido');
-        for (const [i, f] of fs.entries()) {
-          await c.put('compartido-' + i, new Response(f, { headers: {
+        let libre = 0;
+        for (const f of fs) {
+          while (libre < MAX_COMPARTIDOS && await c.match('compartido-' + libre)) libre++;
+          if (libre >= MAX_COMPARTIDOS) break;
+          await c.put('compartido-' + libre, new Response(f, { headers: {
             'Content-Type': f.type || 'application/octet-stream', 'X-Nombre': encodeURIComponent(f.name || 'compartido') } }));
         }
-        if (texto) await c.put('compartido-texto', new Response(texto, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+        if (texto) {
+          const antes = await c.match('compartido-texto');
+          const previo = antes ? (await antes.text()).trim() : '';
+          if (!previo.split('\n\n').includes(texto)) {   // el mismo texto dos veces no se repite
+            await c.put('compartido-texto', new Response([previo, texto].filter(Boolean).join('\n\n'),
+              { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+          }
+        }
       } catch (err) { /* abre la app igual */ }
       return Response.redirect('./?compartido=1', 303);
     })());
